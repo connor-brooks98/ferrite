@@ -1,0 +1,49 @@
+[package]
+name = "preview_ui"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+preview = { path = "../preview" }
+objc2.workspace = true
+objc2-foundation.workspace = true
+objc2-app-kit.workspace = true
+dispatch2.workspace = true
+block2.workspace = true
+objc2-core-foundation.workspace = true
+objc2-core-graphics.workspace = true
+objc2-image-io.workspace = true
+objc2-pdf-kit.workspace = true
+objc2-av-kit.workspace = true
+objc2-av-foundation = { workspace = true, features = ["objc2-core-media"] }
+objc2-core-media.workspace = true
+objc2-core-text.workspace = true
+objc2-quick-look-ui.workspace = true
+objc2-quick-look-thumbnailing.workspace = true
+objc2-scene-kit.workspace = true
+objc2-quartz-core.workspace = true
+libc.workspace = true
+
+[[test]]
+name = "apple"
+harness = false
+
+[[test]]
+name = "textview"
+harness = false
+
+[[test]]
+name = "tables"
+harness = false
+
+[[test]]
+name = "scene"
+harness = false
+
+[[test]]
+name = "pages"
+harness = false
+
+[dev-dependencies]
+tempfile.workspace = true
+zip = { version = "9", default-features = false, features = ["deflate"] }

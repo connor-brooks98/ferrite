@@ -1,0 +1,50 @@
+[workspace]
+resolver = "3"
+members = ["crates/fs-core", "crates/app", "crates/index", "crates/query", "crates/disktools", "crates/preview", "crates/preview_ui"]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+
+[workspace.dependencies]
+memmap2 = "0.9.12"
+rayon = "1.12"
+memchr = "2.8"
+unicode-normalization = "0.1"
+libc = "0.2"
+thiserror = "2"
+tempfile = "3.27"
+plist = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+objc2 = "0.6.5"
+objc2-foundation = "0.3.2"
+objc2-app-kit = "0.3.2"
+objc2-quick-look-ui = "0.3.2"
+objc2-quick-look-thumbnailing = "0.3.2"
+objc2-uniform-type-identifiers = "0.3.2"
+objc2-core-services = "0.3.2"
+objc2-core-foundation = "0.3.2"
+objc2-core-graphics = "0.3.2"
+objc2-image-io = "0.3.2"
+objc2-pdf-kit = "0.3.2"
+objc2-av-kit = "0.3.2"
+objc2-av-foundation = "0.3.2"
+objc2-core-media = "0.3.2"
+objc2-core-text = "0.3.2"
+objc2-scene-kit = { version = "0.3.2", default-features = false, features = [
+    "std", "bitflags", "block2", "objc2-app-kit", "objc2-core-foundation",
+    "objc2-quartz-core", "SceneKitTypes", "SCNBoundingVolume", "SCNCamera",
+    "SCNCameraController", "SCNGeometry", "SCNLight", "SCNMaterial", "SCNMaterialProperty",
+    "SCNNode", "SCNScene", "SCNSceneRenderer", "SCNSceneSource", "SCNView",
+] }
+objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
+    "std", "CATransform3D", "CALayer", "objc2-core-foundation", "objc2-core-graphics",
+] }
+block2 = "0.6.2"
+dispatch2 = "0.3.1"
+blake3 = "1.8"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

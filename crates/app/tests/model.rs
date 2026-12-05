@@ -1,0 +1,371 @@
+use app::model::{
+    BrowserState, LruCache, SidebarItem, SidebarModel, SidebarSection, ViewMode, WindowPrefs,
+    nearest_existing_ancestor,
+};
+use fs_core::SortKey;
+use std::fs;
+use std::path::{Path, PathBuf};
+use tempfile::TempDir;
+
+fn p(s: &str) -> PathBuf {
+    PathBuf::from(s)
+}
+
+#[test]
+fn history_back_forward() {
+    let mut s = BrowserState::new(p("/A"));
+    s.navigate(p("/B"));
+    s.navigate(p("/C"));
+    assert!(s.can_back());
+    assert!(!s.can_forward());
+    assert_eq!(s.back(), Some(Path::new("/B")));
+    assert_eq!(s.location, p("/B"));
+    assert_eq!(s.back(), Some(Path::new("/A")));
+    assert_eq!(s.back(), None);
+    assert_eq!(s.location, p("/A"));
+    assert_eq!(s.forward(), Some(Path::new("/B")));
+    s.navigate(p("/D"));
+    assert!(!s.can_forward());
+    assert_eq!(s.forward(), None);
+    assert_eq!(s.back(), Some(Path::new("/B")));
+}
+
+#[test]
+fn navigate_to_same_place_is_noop() {
+    let mut s = BrowserState::new(p("/A"));
+    s.navigate(p("/A"));
+    assert!(!s.can_back());
+}
+
+#[test]
+fn enclosing_folder() {
+    let s = BrowserState::new(p("/Users/me/Documents"));
+    assert_eq!(s.enclosing(), Some(p("/Users/me")));
+    assert_eq!(BrowserState::new(p("/")).enclosing(), None);
+}
+
+#[test]
+fn nearest_existing_ancestor_deleted_dir() {
+    let t = TempDir::new().unwrap();
+    let x = t.path().join("x");
+    fs::create_dir(&x).unwrap();
+    let home = p("/home-fallback");
+    assert_eq!(nearest_existing_ancestor(&x.join("y/z"), &home), x);
+    assert_eq!(nearest_existing_ancestor(&x, &home), x);
+}
+
+#[test]
+fn nearest_existing_ancestor_unmounted_volume() {
+    let home = p("/home-fallback");
+    assert_eq!(
+        nearest_existing_ancestor(Path::new("/Volumes/NopeNotMounted/dir"), &home),
+        home
+    );
+}
+
+#[test]
+fn sidebar_defaults() {
+    let t = TempDir::new().unwrap();
+    let home = t.path();
+    let m = SidebarModel::default_for(home);
+    let favs = &m
+        .sections()
+        .iter()
+        .find(|(s, _)| *s == SidebarSection::Favorites)
+        .unwrap()
+        .1;
+    let expect = vec![
+        SidebarItem::AirDrop,
+        SidebarItem::Recents,
+        SidebarItem::Folder(p("/Applications")),
+        SidebarItem::Folder(home.join("Desktop")),
+        SidebarItem::Folder(home.join("Documents")),
+        SidebarItem::Folder(home.join("Downloads")),
+        SidebarItem::Folder(home.to_path_buf()),
+    ];
+    assert_eq!(favs, &expect);
+    assert!(
+        m.sections()
+            .iter()
+            .all(|(s, _)| *s != SidebarSection::ICloud)
+    );
+
+    let icloud = home.join("Library/Mobile Documents/com~apple~CloudDocs");
+    fs::create_dir_all(&icloud).unwrap();
+    let m = SidebarModel::default_for(home);
+    let ic = &m
+        .sections()
+        .iter()
+        .find(|(s, _)| *s == SidebarSection::ICloud)
+        .unwrap()
+        .1;
+    assert_eq!(ic, &vec![SidebarItem::ICloudDrive(icloud)]);
+    // Tags section lists the seven color tags.
+    let tags = &m
+        .sections()
+        .iter()
+        .find(|(s, _)| *s == SidebarSection::Tags)
+        .unwrap()
+        .1;
+    assert_eq!(tags.len(), 7);
+}
+
+#[test]
+fn sidebar_add_remove_favorite() {
+    let t = TempDir::new().unwrap();
+    let mut m = SidebarModel::default_for(t.path());
+    m.add_favorite(p("/tmp/proj"), 2);
+    let favs = m.favorites();
+    assert_eq!(favs[2], SidebarItem::Folder(p("/tmp/proj")));
+    assert_eq!(favs.len(), 8);
+    m.remove_favorite(2);
+    assert_eq!(m.favorites().len(), 7);
+    // Adding an existing favorite doesn't duplicate it.
+    m.add_favorite(p("/Applications"), 0);
+    assert_eq!(m.favorites().len(), 7);
+}
+
+#[test]
+fn sidebar_volumes() {
+    let t = TempDir::new().unwrap();
+    let mut m = SidebarModel::default_for(t.path());
+    let vol = SidebarItem::Volume {
+        path: p("/Volumes/X"),
+        name: "X".into(),
+        ejectable: true,
+    };
+    m.set_volumes(vec![vol.clone()]);
+    let locs = &m
+        .sections()
+        .iter()
+        .find(|(s, _)| *s == SidebarSection::Locations)
+        .unwrap()
+        .1;
+    // Trash always closes the Locations section, like Finder.
+    assert_eq!(locs, &vec![vol, SidebarItem::Trash]);
+}
+
+#[test]
+fn lru_evicts_oldest() {
+    let mut c = LruCache::new(2);
+    c.put("a", 1);
+    c.put("b", 2);
+    assert_eq!(c.get(&"a"), Some(&1));
+    c.put("c", 3);
+    assert_eq!(c.get(&"b"), None);
+    assert_eq!(c.get(&"a"), Some(&1));
+    assert_eq!(c.get(&"c"), Some(&3));
+    c.put("a", 10);
+    assert_eq!(c.get(&"a"), Some(&10));
+    assert_eq!(c.len(), 2);
+}
+
+#[test]
+fn prefs_roundtrip_json() {
+    let prefs = WindowPrefs {
+        view: ViewMode::Gallery,
+        show_hidden: true,
+        sort_key: SortKey::Size,
+        ascending: false,
+        icon_size: 128,
+    };
+    let s = serde_json::to_string(&prefs).unwrap();
+    assert_eq!(serde_json::from_str::<WindowPrefs>(&s).unwrap(), prefs);
+    let d = WindowPrefs::default();
+    assert_eq!(d.view, ViewMode::List);
+    assert_eq!(d.icon_size, 64);
+    assert!(!d.show_hidden);
+}
+
+#[test]
+fn prefs_icon_size_clamped() {
+    let mut prefs = WindowPrefs::default();
+    prefs.set_icon_size(4);
+    assert_eq!(prefs.icon_size, 16);
+    prefs.set_icon_size(9999);
+    assert_eq!(prefs.icon_size, 512);
+}
+
+#[test]
+fn lru_byte_budget_evicts_by_size() {
+    let mut c = LruCache::with_budget(100);
+    c.put_sized("a", 1, 40);
+    c.put_sized("b", 2, 40);
+    assert_eq!(c.get(&"a"), Some(&1)); // a is now most recent
+    c.put_sized("c", 3, 40); // 120 > 100 → evict least recent (b)
+    assert_eq!(c.get(&"b"), None);
+    assert_eq!(c.get(&"a"), Some(&1));
+    assert_eq!(c.get(&"c"), Some(&3));
+    c.put_sized("huge", 9, 500); // bigger than the budget: kept alone
+    assert_eq!(c.len(), 1);
+}
+
+#[test]
+fn id_map_is_stable_per_path() {
+    use app::model::IdMap;
+    let mut m = IdMap::default();
+    let a1 = m.id_for(&p("/x/a"));
+    let b = m.id_for(&p("/x/b"));
+    assert_ne!(a1, b);
+    assert_eq!(
+        m.id_for(&p("/x/a")),
+        a1,
+        "same path keeps its id across reloads"
+    );
+    assert_ne!(m.id_for(&p("/y/a")), a1);
+}
+
+#[test]
+fn sidebar_saved_searches_section() {
+    use app::model::{SavedSearch, saved_searches_from_json, saved_searches_to_json};
+    let mut m = SidebarModel::default_for(Path::new("/Users/me"));
+    let s = SavedSearch {
+        name: "Big PDFs".into(),
+        text: "pdfs over 5 mb".into(),
+        folder: None,
+        include_system: false,
+    };
+    m.add_saved_search(s.clone());
+    m.add_saved_search(
+        SavedSearch {
+            folder: Some(p("/Users/me/Documents")),
+            ..s.clone()
+        }
+        .renamed("Docs PDFs"),
+    );
+    // The same name replaces the old entry.
+    m.add_saved_search(SavedSearch {
+        text: "pdfs over 10 mb".into(),
+        ..s.clone()
+    });
+    let order: Vec<SidebarSection> = m.sections().iter().map(|(k, _)| *k).collect();
+    let saved_at = order
+        .iter()
+        .position(|k| *k == SidebarSection::SavedSearches)
+        .expect("section");
+    let tags_at = order
+        .iter()
+        .position(|k| *k == SidebarSection::Tags)
+        .unwrap();
+    assert!(saved_at < tags_at, "{order:?}");
+    let names: Vec<String> = m.saved_searches().iter().map(|s| s.name.clone()).collect();
+    assert_eq!(names, ["Big PDFs", "Docs PDFs"]);
+    assert_eq!(m.saved_searches()[0].text, "pdfs over 10 mb");
+    let items = &m.sections()[saved_at].1;
+    assert!(matches!(&items[0], SidebarItem::SavedSearch(x) if x.name == "Big PDFs"));
+    let json = saved_searches_to_json(&m.saved_searches());
+    assert_eq!(saved_searches_from_json(&json), m.saved_searches());
+    assert!(saved_searches_from_json("not json").is_empty());
+    m.remove_saved_search("Big PDFs");
+    assert_eq!(m.saved_searches().len(), 1);
+    m.set_saved_searches(saved_searches_from_json(&json));
+    assert_eq!(m.saved_searches().len(), 2);
+}
+
+#[test]
+fn sidebar_has_tools_section() {
+    use app::model::ToolKind;
+    let m = SidebarModel::default_for(Path::new("/Users/me"));
+    let order: Vec<SidebarSection> = m.sections().iter().map(|(k, _)| *k).collect();
+    let tools_at = order
+        .iter()
+        .position(|k| *k == SidebarSection::Tools)
+        .expect("Tools section");
+    let tags_at = order.iter().position(|k| *k == SidebarSection::Tags).unwrap();
+    assert!(tools_at < tags_at, "{order:?}");
+    let tools: Vec<ToolKind> = m.sections()[tools_at]
+        .1
+        .iter()
+        .filter_map(|i| match i {
+            SidebarItem::Tool(k) => Some(*k),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        tools,
+        [
+            ToolKind::FreeUpSpace,
+            ToolKind::LargeFiles,
+            ToolKind::Duplicates,
+            ToolKind::TidyDownloads
+        ]
+    );
+    assert_eq!(ToolKind::FreeUpSpace.title(), "Free Up Space");
+}
+
+// ---- preview pane visibility and divider grab zones (owner feedback, M4) ----
+
+use app::model::{divider_grab_rect, pane_wanted};
+
+#[test]
+fn pane_stays_collapsed_with_nothing_selected() {
+    assert!(!pane_wanted(true, false, 0, false));
+    assert!(!pane_wanted(true, false, 0, true), "deselecting closes an open pane");
+}
+
+#[test]
+fn pane_opens_for_one_item_and_keeps_showing_a_grown_selection() {
+    assert!(pane_wanted(true, false, 1, false));
+    assert!(pane_wanted(true, false, 1, true));
+    // Extending the selection keeps the open pane (it shows the count); ⌘A on its own doesn't pop it open.
+    assert!(pane_wanted(true, false, 3, true));
+    assert!(!pane_wanted(true, false, 3, false));
+}
+
+#[test]
+fn pane_counts_files_only_so_folders_never_open_it() {
+    // `files` excludes folders: a lone folder (0 files) keeps it closed and closes an open one.
+    assert!(!pane_wanted(true, false, 0, false), "a selected folder doesn't open the pane");
+    assert!(!pane_wanted(true, false, 0, true), "selecting only folders closes it");
+}
+
+#[test]
+fn pane_feature_off_or_gallery_never_shows_it() {
+    assert!(!pane_wanted(false, false, 1, false));
+    assert!(!pane_wanted(false, false, 1, true));
+    assert!(!pane_wanted(true, true, 1, false));
+    assert!(!pane_wanted(true, true, 1, true));
+}
+
+#[test]
+fn thin_vertical_divider_gets_an_eight_point_grab_zone() {
+    // A 1 pt line at x = 200 in a vertical split (side-by-side panes).
+    let (x, y, w, h) = divider_grab_rect((200.0, 0.0, 1.0, 500.0), true, 8.0);
+    assert!((w - 8.0).abs() < 1e-9, "width {w}");
+    assert!((x + w / 2.0 - 200.5).abs() < 1e-9, "centred on the line");
+    assert_eq!((y, h), (0.0, 500.0));
+}
+
+#[test]
+fn wide_divider_is_left_alone_and_horizontal_split_grows_height() {
+    assert_eq!(divider_grab_rect((10.0, 0.0, 9.0, 50.0), true, 8.0), (10.0, 0.0, 9.0, 50.0));
+    let (x, y, w, h) = divider_grab_rect((0.0, 100.0, 300.0, 1.0), false, 8.0);
+    assert_eq!((x, w), (0.0, 300.0));
+    assert!((h - 8.0).abs() < 1e-9 && (y + h / 2.0 - 100.5).abs() < 1e-9);
+}
+
+use app::model::PaneMotion;
+
+#[test]
+fn a_stale_animation_end_does_not_unblock_width_saving() {
+    // Close starts, open starts within 0.15 s, then the close's completion fires first.
+    let mut m = PaneMotion::default();
+    let close = m.begin();
+    let open = m.begin();
+    m.end(close);
+    assert!(m.moving(), "the open is still running: its interim widths must not be saved");
+    m.end(open);
+    assert!(!m.moving());
+}
+
+#[test]
+fn pane_motion_ends_normally() {
+    let mut m = PaneMotion::default();
+    assert!(!m.moving());
+    let g = m.begin();
+    assert!(m.moving());
+    m.end(g);
+    assert!(!m.moving());
+    m.end(g); // a repeated end is harmless
+    assert!(!m.moving());
+}

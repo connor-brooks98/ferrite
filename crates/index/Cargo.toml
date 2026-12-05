@@ -1,0 +1,19 @@
+[package]
+name = "index"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+fs-core = { path = "../fs-core" }
+libc.workspace = true
+memmap2.workspace = true
+rayon.workspace = true
+unicode-normalization.workspace = true
+objc2.workspace = true
+objc2-foundation.workspace = true
+objc2-core-services.workspace = true
+objc2-core-foundation.workspace = true
+dispatch2.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

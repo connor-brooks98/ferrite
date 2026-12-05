@@ -1,0 +1,19 @@
+[package]
+name = "disktools"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+index = { path = "../index" }
+fs-core = { path = "../fs-core" }
+libc.workspace = true
+rayon.workspace = true
+blake3.workspace = true
+plist.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+objc2.workspace = true
+objc2-foundation.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

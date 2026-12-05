@@ -1,0 +1,13 @@
+[package]
+name = "query"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+index = { path = "../index" }
+fs-core = { path = "../fs-core" }
+memchr.workspace = true
+rayon.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

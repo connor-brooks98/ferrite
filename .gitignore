@@ -1,0 +1,7 @@
+.DS_Store
+/target
+.superpowers/
+ruvector.db
+.claude-flow/
+.swarm/
+/bgtest-tags/

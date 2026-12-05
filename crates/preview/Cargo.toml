@@ -1,0 +1,24 @@
+[package]
+name = "preview"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+pulldown-cmark = { version = "0.13", default-features = false }
+thiserror.workspace = true
+serde_json = { workspace = true, features = ["preserve_order", "arbitrary_precision"] }
+syntect = { version = "5.3", default-features = false, features = ["regex-onig", "default-themes", "parsing"] }
+two-face = { version = "0.5", default-features = false, features = ["syntect-onig"] }
+csv-core = "0.1"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+flate2 = "1"
+stl_io = "0.11"
+tobj = "4"
+ply-rs = "0.1"
+gltf = { version = "1.4", default-features = false, features = ["utils", "names"] }
+quick-xml = "0.42.0"
+memchr.workspace = true
+
+[dev-dependencies]
+tar = "0.4"
+tempfile.workspace = true
