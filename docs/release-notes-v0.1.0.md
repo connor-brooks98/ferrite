@@ -18,9 +18,16 @@ Ferrite is a native, Finder-like file manager for macOS, written in Rust. This i
 - Word and PowerPoint pages are drawn by Ferrite's own renderer, so fidelity is below Microsoft Office. High-fidelity rendering (office2pdf) is a deferred, optional download.
 - In `bench-m4`, text previews briefly raised memory by 80 MB or more, and previews left about +10 MB behind after the first round.
 - Spotlight answered a plain name query like `invoice` faster than Ferrite in `bench-m3`.
-- Builds are signed with a local Apple Development identity. They are not notarized.
 
-## Install: build from source
+## Install
+
+Download **Ferrite-0.1.0.dmg** below, open it, and drag Ferrite to Applications. It is signed with a Developer ID, notarized by Apple, and runs on Apple silicon and Intel Macs with macOS 15 or later. To index the whole disk, grant Full Disk Access in System Settings › Privacy & Security.
+
+SHA-256:
+- `Ferrite-0.1.0.dmg`: `d7bcefd587c2da08106532e96017da519d8d22ba538071b43be1ee39de197442`
+- `Ferrite-0.1.0.zip`: `2433f518d883f740442733e3fcf57d4becab815b3173c55655d025c774f6e026`
+
+## Build from source
 
 Requires macOS 15 or later, Rust stable, Xcode command line tools, `cargo-bundle`, and an "Apple Development" signing identity (or set `FERRITE_SIGN_IDENTITY`).
 

@@ -4,7 +4,7 @@ A fast, native, Finder-like file manager for macOS, written in Rust.
 
 Finder is slow when you search by name or file type, and it keeps a lot of memory. Ferrite looks and behaves like Finder, so there is nothing to relearn. It aims to find files near-instantly across the whole disk, stay light on memory, and stay small. The UI is real AppKit (through `objc2`), not a web view or a custom-drawn imitation.
 
-Status: milestones M1 to M4 are done. Network support and polish are still planned (see [Roadmap](#roadmap)). Ferrite is built for personal use and is not distributed as a signed, notarized download yet.
+Status: milestones M1 to M4 are done. Network support and polish are still planned (see [Roadmap](#roadmap)). A signed, notarized download (Apple silicon and Intel, macOS 15+) is on the [Releases](https://github.com/connor-brooks98/ferrite/releases) page.
 
 ## How the name came about
 
