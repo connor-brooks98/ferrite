@@ -19,7 +19,6 @@ Ferrite is a native, Finder-like file manager for macOS, written in Rust. This i
 - In `bench-m4`, text previews briefly raised memory by 80 MB or more, and previews left about +10 MB behind after the first round.
 - Spotlight answered a plain name query like `invoice` faster than Ferrite in `bench-m3`.
 - Builds are signed with a local Apple Development identity. They are not notarized.
-- No license has been chosen yet.
 
 ## Install: build from source
 
@@ -29,3 +28,7 @@ Requires macOS 15 or later, Rust stable, Xcode command line tools, `cargo-bundle
 2. Run `scripts/bundle.sh`. Add `--universal` for an arm64 + x86_64 build.
 3. Open `target/release/bundle/osx/Ferrite.app`.
 4. Grant Full Disk Access in System Settings to index the whole disk.
+
+## License
+
+MIT. See LICENSE.

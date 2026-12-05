@@ -5,6 +5,7 @@ members = ["crates/fs-core", "crates/app", "crates/index", "crates/query", "crat
 [workspace.package]
 edition = "2024"
 version = "0.1.0"
+license = "MIT"
 
 [workspace.dependencies]
 memmap2 = "0.9.12"

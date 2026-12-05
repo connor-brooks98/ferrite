@@ -98,4 +98,4 @@ Benchmark scripts are in `scripts/` (`bench.sh`, `size.sh`, `pane_mem.sh`, `view
 
 ## License
 
-TBD
+MIT. See [LICENSE](LICENSE). Third-party crates keep their own permissive licences (MIT, Apache-2.0, BSD, Zlib and similar).
