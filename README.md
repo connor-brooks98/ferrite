@@ -70,6 +70,13 @@ scripts/bundle.sh --universal  # arm64 + x86_64 in one binary
 
 The app lands at `target/release/bundle/osx/Ferrite.app`. Grant it Full Disk Access in System Settings to index the whole disk. Without it, Ferrite indexes only the areas it can read.
 
+### Signed release builds
+
+`scripts/release.sh` builds a universal app, signs it with a Developer ID certificate (hardened
+runtime, secure timestamp), notarizes and staples it, and makes a DMG and a zip in
+`target/dist.noindex/`. `--upload` attaches them to the matching GitHub release; `--dry-run` signs
+with a development certificate and skips notarization. One-time setup is in the script's header.
+
 ## Architecture
 
 A Cargo workspace:

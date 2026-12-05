@@ -43,5 +43,5 @@ PLIST="$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Delete :NSAppleEventsUsageDescription" "$PLIST" 2>/dev/null || true
 /usr/libexec/PlistBuddy -c "Add :NSAppleEventsUsageDescription string 'Ferrite asks Finder to move items to the Trash when macOS won’t let it move them itself.'" "$PLIST"
 
-codesign --force --deep --options runtime --timestamp=none -s "$IDENTITY" "$APP"
+codesign --force --deep --options runtime --timestamp=none --entitlements resources/Ferrite.entitlements -s "$IDENTITY" "$APP"
 echo "$APP"
