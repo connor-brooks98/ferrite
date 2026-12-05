@@ -449,6 +449,42 @@ fn run(cmd: &str, mtm: MainThreadMarker) -> u64 {
         ("removechip", Some(w)) => w.test_remove_chip(arg.parse().unwrap_or(0)),
         ("openrow", Some(w)) => w.test_open_result(arg),
         ("sidebar", Some(w)) => w.test_sidebar(arg),
+        // sidebardrag <from section> <index> <to section> <gap>: drag a row between rows.
+        // sidebaradd <section> <gap> <folder>: drop a folder between rows.
+        // sidebarremove <section> <index>: Remove from Sidebar.
+        ("sidebardrag" | "sidebaradd" | "sidebarremove", Some(w)) => {
+            let a: Vec<&str> = arg.splitn(3, ' ').collect();
+            let num = |i: usize| a.get(i).and_then(|x| x.parse::<usize>().ok());
+            let ok = w.test_sidebar_controller().is_some_and(|sb| match verb {
+                "sidebardrag" => {
+                    let b: Vec<&str> = arg.split(' ').collect();
+                    let n = |i: usize| b.get(i).and_then(|x| x.parse::<usize>().ok());
+                    match (b.first(), n(1), b.get(2), n(3)) {
+                        (Some(f), Some(i), Some(t), Some(g)) => sb.test_row_drop(f, i, t, g),
+                        _ => false,
+                    }
+                }
+                "sidebaradd" => match (a.first(), num(1), a.get(2)) {
+                    (Some(t), Some(g), Some(p)) => sb.test_folder_drop(t, g, expand(p)),
+                    _ => false,
+                },
+                _ => match (a.first(), num(1)) {
+                    (Some(sec), Some(i)) => sb.test_remove(sec, i),
+                    _ => false,
+                },
+            });
+            dump(&format!("{verb} {arg} → {ok}"), None, &delegate);
+        }
+        // sidebarrows <label>: the Favorites and Locations rows, as drawn.
+        ("sidebarrows", Some(w)) => {
+            let (f, l) = w
+                .test_sidebar_controller()
+                .map(|sb| (sb.test_titles("favorites"), sb.test_titles("locations")))
+                .unwrap_or_default();
+            let list = |v: &[String]| v.iter().map(|x| json_str(x)).collect::<Vec<_>>().join(",");
+            let extra = format!("\"favorites\":[{}],\"locations\":[{}]", list(&f), list(&l));
+            dump_extra(&format!("rows {arg}"), &extra, &delegate);
+        }
         ("savesearch", Some(w)) => w.test_save_search(),
         ("sizes", Some(w)) => {
             let label = format!("sizes {}", w.test_row_sizes());

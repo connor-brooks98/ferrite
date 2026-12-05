@@ -691,6 +691,7 @@ impl BrowserWindowController {
         // Empty / permission message, centered over the content.
         let label = NSTextField::labelWithString(&ns(""), mtm);
         label.setTextColor(Some(&objc2_app_kit::NSColor::secondaryLabelColor()));
+        label.setAlignment(objc2_app_kit::NSTextAlignment::Center);
         label.setTranslatesAutoresizingMaskIntoConstraints(false);
         label.setHidden(true);
         content.addSubview(&label);
@@ -1437,7 +1438,8 @@ impl BrowserWindowController {
         match item {
             SidebarItem::Folder(p)
             | SidebarItem::ICloudDrive(p)
-            | SidebarItem::Volume { path: p, .. } => self.navigate(p),
+            | SidebarItem::Volume { path: p, .. }
+            | SidebarItem::Cloud { path: p, .. } => self.navigate(p),
             SidebarItem::AirDrop => self.share_via_airdrop(),
             SidebarItem::Recents => self.show_special(Source::Recents),
             SidebarItem::Trash => self.show_special(Source::Trash),
@@ -2582,7 +2584,12 @@ impl BrowserWindowController {
                                 let n = rows.len();
                                 w.show_results(rows, format!("{n} item{}", if n == 1 { "" } else { "s" }));
                             }
-                            Err(e) => w.show_results(Vec::new(), e),
+                            Err(e) => {
+                                w.show_results(Vec::new(), String::new());
+                                if let Some(label) = w.ivars().placeholder.get() {
+                                    label.setStringValue(&ns(&e));
+                                }
+                            }
                         }
                     }
                 });
@@ -2960,6 +2967,11 @@ impl BrowserWindowController {
         if let (Some(name), Some(sb)) = (name, self.ivars().sidebar.get()) {
             sb.add_saved_search(saved.renamed(&name));
         }
+    }
+
+    /// The sidebar, for background checks of its rows.
+    pub fn test_sidebar_controller(&self) -> Option<Retained<super::sidebar::SidebarController>> {
+        self.ivars().sidebar.get().cloned()
     }
 
     pub fn test_sidebar(&self, what: &str) {

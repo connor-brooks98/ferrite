@@ -1,6 +1,6 @@
 use app::model::{
     BrowserState, LruCache, SidebarItem, SidebarModel, SidebarSection, ViewMode, WindowPrefs,
-    nearest_existing_ancestor,
+    nearest_existing_ancestor, AIRDROP_ENTRY, RECENTS_ENTRY, SidebarDrop, cloud_drives, cloud_titles,
 };
 use fs_core::SortKey;
 use std::fs;
@@ -368,4 +368,154 @@ fn pane_motion_ends_normally() {
     assert!(!m.moving());
     m.end(g); // a repeated end is harmless
     assert!(!m.moving());
+}
+
+fn titles(m: &SidebarModel, s: SidebarSection) -> Vec<SidebarItem> {
+    m.section(s).to_vec()
+}
+
+#[test]
+fn favorites_reorder_by_gap_like_a_drop() {
+    let t = TempDir::new().unwrap();
+    let home = t.path();
+    let mut m = SidebarModel::default_for(home);
+    // Drag Documents (index 4) to the top (gap 0).
+    assert!(m.move_favorite(4, 0));
+    assert_eq!(m.favorites()[0], SidebarItem::Folder(home.join("Documents")));
+    assert_eq!(m.favorites()[1], SidebarItem::AirDrop);
+    // Drag AirDrop (now 1) to the end: gap = len counts the list before the move.
+    let n = m.favorites().len();
+    assert!(m.move_favorite(1, n));
+    assert_eq!(m.favorites()[n - 1], SidebarItem::AirDrop);
+    // Dropping a row into the gap just above or below itself changes nothing.
+    assert!(!m.move_favorite(2, 2));
+    assert!(!m.move_favorite(2, 3));
+    assert!(!m.move_favorite(99, 0));
+    assert!(!m.move_favorite(0, 99));
+    assert_eq!(m.favorites().len(), 7);
+}
+
+#[test]
+fn favorites_order_round_trips_and_old_lists_still_load() {
+    let t = TempDir::new().unwrap();
+    let mut m = SidebarModel::default_for(t.path());
+    m.move_favorite(0, 7); // AirDrop last
+    m.move_favorite(0, 3); // Recents after two folders
+    let saved = m.favorite_entries();
+    assert_eq!(saved.last().map(String::as_str), Some(AIRDROP_ENTRY));
+    let mut m2 = SidebarModel::default_for(t.path());
+    m2.set_favorite_entries(&saved);
+    assert_eq!(m2.favorites(), m.favorites());
+    // A list saved before reordering existed: folders only → AirDrop, Recents, then folders.
+    let mut old = SidebarModel::default_for(t.path());
+    old.set_favorite_entries(&["/A".into(), "/B".into(), "/A".into()]);
+    assert_eq!(
+        old.favorites(),
+        &[SidebarItem::AirDrop, SidebarItem::Recents, SidebarItem::Folder(p("/A")), SidebarItem::Folder(p("/B"))]
+    );
+    old.set_favorite_entries(&["/A".into(), RECENTS_ENTRY.into()]);
+    assert_eq!(old.favorites(), &[SidebarItem::AirDrop, SidebarItem::Folder(p("/A")), SidebarItem::Recents]);
+}
+
+#[test]
+fn cloud_storage_folders_get_finder_style_names() {
+    let n = |v: &[&str]| cloud_titles(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+    assert_eq!(
+        n(&["OneDrive-Personal", "GoogleDrive-me@example.com", "Dropbox", "Box-Box"]),
+        vec![
+            ("Box-Box".into(), "Box".into()),
+            ("Dropbox".into(), "Dropbox".into()),
+            ("GoogleDrive-me@example.com".into(), "Google Drive".into()),
+            ("OneDrive-Personal".into(), "OneDrive".into()),
+        ]
+    );
+    // Two accounts of one provider are told apart; a OneDrive work account is always named.
+    assert_eq!(
+        n(&["GoogleDrive-a@x.com", "GoogleDrive-b@y.com", "OneDrive-Contoso"]),
+        vec![
+            ("GoogleDrive-a@x.com".into(), "Google Drive – a@x.com".into()),
+            ("GoogleDrive-b@y.com".into(), "Google Drive – b@y.com".into()),
+            ("OneDrive-Contoso".into(), "OneDrive – Contoso".into()),
+        ]
+    );
+}
+
+#[test]
+fn cloud_drives_list_provider_folders_in_locations() {
+    let t = TempDir::new().unwrap();
+    let home = t.path();
+    let cs = home.join("Library/CloudStorage");
+    for d in ["GoogleDrive-me@example.com", "OneDrive-Personal", ".hidden"] {
+        fs::create_dir_all(cs.join(d)).unwrap();
+    }
+    fs::write(cs.join("stray-file"), "x").unwrap();
+    let clouds = cloud_drives(&cs);
+    assert_eq!(
+        clouds,
+        vec![
+            SidebarItem::Cloud { path: cs.join("GoogleDrive-me@example.com"), name: "Google Drive".into() },
+            SidebarItem::Cloud { path: cs.join("OneDrive-Personal"), name: "OneDrive".into() },
+        ]
+    );
+    let mut m = SidebarModel::default_for(home);
+    let vol = SidebarItem::Volume { path: p("/Volumes/X"), name: "X".into(), ejectable: true };
+    m.set_volumes(vec![vol.clone()]);
+    // Locations: volumes, cloud drives, the user's folders, then Trash.
+    assert!(m.add_location(p("/Users/me/Work"), 0));
+    let mut want = vec![vol];
+    want.extend(clouds);
+    want.push(SidebarItem::Folder(p("/Users/me/Work")));
+    want.push(SidebarItem::Trash);
+    assert_eq!(titles(&m, SidebarSection::Locations), want);
+    // Folders Locations already shows aren't added twice.
+    assert!(!m.add_location(cs.join("OneDrive-Personal"), 0));
+    assert!(!m.add_location(p("/Volumes/X"), 0));
+    assert!(!m.add_location(p("/Users/me/Work"), 0));
+}
+
+#[test]
+fn drops_between_rows_reorder_or_add() {
+    let t = TempDir::new().unwrap();
+    let home = t.path();
+    let icloud = home.join("Library/Mobile Documents/com~apple~CloudDocs");
+    fs::create_dir_all(&icloud).unwrap();
+    let mut m = SidebarModel::default_for(home);
+    m.set_volumes(vec![SidebarItem::Volume { path: p("/"), name: "Macintosh HD".into(), ejectable: false }]);
+    use SidebarSection::{Favorites, ICloud, Locations, Tags};
+    // Within Favorites → move.
+    assert_eq!(
+        m.plan_row_drop((Favorites, 5), Favorites, 2),
+        Some((SidebarDrop::MoveFavorite { from: 5, to: 2 }, 2))
+    );
+    // iCloud Drive into Locations → added among the user's rows (after the volume), not above it.
+    let (d, gap) = m.plan_row_drop((ICloud, 0), Locations, 0).unwrap();
+    assert_eq!((d.clone(), gap), (SidebarDrop::AddLocation { path: icloud.clone(), at: 0 }, 1));
+    assert!(m.apply_drop(d));
+    assert_eq!(m.section(Locations)[1], SidebarItem::Folder(icloud.clone()));
+    // Again: already there → refused.
+    assert_eq!(m.plan_row_drop((ICloud, 0), Locations, 1), None);
+    // A favorite folder into Locations, below iCloud Drive; then reorder the two.
+    let docs = home.join("Documents");
+    let (d, _) = m.plan_row_drop((Favorites, 4), Locations, 9).unwrap();
+    assert_eq!(d, SidebarDrop::AddLocation { path: docs.clone(), at: 1 });
+    m.apply_drop(d);
+    let (d, gap) = m.plan_row_drop((Locations, 2), Locations, 1).unwrap();
+    assert_eq!((d.clone(), gap), (SidebarDrop::MoveLocation { from: 1, to: 0 }, 1));
+    m.apply_drop(d);
+    assert_eq!(m.user_locations(), &[docs.clone(), icloud.clone()]);
+    // Volumes and the Trash can't be reordered; AirDrop can't go to Locations; Tags take nothing.
+    assert_eq!(m.plan_row_drop((Locations, 0), Locations, 3), None);
+    assert_eq!(m.plan_row_drop((Locations, 3), Locations, 1), None);
+    assert_eq!(m.plan_row_drop((Favorites, 0), Locations, 1), None);
+    assert_eq!(m.plan_row_drop((Favorites, 4), Tags, 0), None);
+    // A Locations folder into Favorites → added there (Documents is already a favorite).
+    assert_eq!(m.plan_row_drop((Locations, 1), Favorites, 0), None);
+    assert_eq!(
+        m.plan_row_drop((Locations, 2), Favorites, 0),
+        Some((SidebarDrop::AddFavorite { path: icloud.clone(), at: 0 }, 0))
+    );
+    // Removing a user location leaves volumes and Trash.
+    assert!(m.remove_location(&docs));
+    assert!(m.remove_location(&icloud));
+    assert_eq!(m.section(Locations).len(), 2);
 }

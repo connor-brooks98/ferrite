@@ -6,6 +6,16 @@ Finder is slow when you search by name or file type, and it keeps a lot of memor
 
 Status: milestones M1 to M4 are done. Network support and polish are still planned (see [Roadmap](#roadmap)). A signed, notarized download (Apple silicon and Intel, macOS 15+) is on the [Releases](https://github.com/connor-brooks98/ferrite/releases) page.
 
+## Install
+
+With [Homebrew](https://brew.sh):
+
+```sh
+brew install --cask connor-brooks98/ferrite/ferrite
+```
+
+Or download the DMG from [Releases](https://github.com/connor-brooks98/ferrite/releases), open it, and drag Ferrite to Applications. Then turn on Ferrite in System Settings › Privacy & Security › Full Disk Access: macOS needs it before Ferrite can show the Trash or index the whole disk.
+
 ## How the name came about
 
 "Ferrite" is a working name. It fits a Rust project, since rust is iron oxide. It comes from the Latin *ferrum*, iron, and it names an iron phase in steel and the iron-oxide ceramics used in magnet and transformer cores. So it is a hard, practical, iron-based material for a hard, practical tool. It also starts with F, like the app it replaces.
@@ -18,6 +28,7 @@ The same Latin root names Ferrite's mascot, the ferruginous pygmy-owl, a small r
 - Windows, sidebar, toolbar and path bar in the Finder style, with multiple windows and drag and drop between them and other apps.
 - List, icon and gallery views. There is no column view yet.
 - Show hidden files toggle, folder sizes in the list view, Recents, iCloud Drive and AirDrop in the sidebar.
+- Drag sidebar Favorites into any order. Locations lists cloud drives (Google Drive, OneDrive, Dropbox, Box) automatically, and takes any folder you drop on it, iCloud Drive included.
 - Tags (colors and a Tags submenu), Get Info with editing, Compress, Quick Look, Share and Services.
 
 ### File operations

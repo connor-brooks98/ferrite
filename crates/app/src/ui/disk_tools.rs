@@ -184,12 +184,19 @@ pub fn trash_entries() -> Result<Vec<fs_core::Entry>, String> {
     let dirs = trash_dirs()?;
     let mut out = Vec::new();
     for d in dirs {
-        if let Ok(list) = fs_core::read_dir_bulk(&d) {
-            out.extend(list.into_iter().filter(|e| e.name != ".DS_Store"));
+        match fs_core::read_dir_bulk(&d) {
+            Ok(list) => out.extend(list.into_iter().filter(|e| e.name != ".DS_Store")),
+            // macOS guards ~/.Trash: without Full Disk Access it can't be listed, even though
+            // moving items into it works. Say so rather than showing an empty Trash.
+            Err(fs_core::FsError::PermissionDenied(_)) => return Err(TRASH_NEEDS_FDA.into()),
+            Err(_) => {}
         }
     }
     Ok(out)
 }
+
+/// Shown in the Trash view when macOS won't let Ferrite list the Trash.
+pub const TRASH_NEEDS_FDA: &str = "Ferrite needs Full Disk Access to show the Trash.\nTurn on Ferrite in System Settings → Privacy & Security → Full Disk Access.";
 
 /// Put Trash items back where they came from. Returns (put back, items whose original place
 /// isn't known, failures).

@@ -1,7 +1,7 @@
 //! The sidebar: a source-list NSOutlineView over `SidebarModel`.
 
 use super::util::{display_name, home, ns, url_path};
-use crate::model::{SidebarItem, SidebarModel, SidebarSection};
+use crate::model::{SidebarDrop, SidebarItem, SidebarModel, SidebarSection};
 use fs_core::TagColor;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, ProtocolObject};
@@ -9,7 +9,8 @@ use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSButton, NSColor, NSControlTextEditingDelegate, NSDragOperation, NSDraggingInfo, NSFont,
     NSImage, NSImageView, NSLayoutConstraint, NSMenu, NSMenuItem, NSOutlineView,
-    NSOutlineViewDataSource, NSOutlineViewDelegate, NSPasteboardTypeFileURL, NSScrollView,
+    NSOutlineViewDataSource, NSOutlineViewDelegate, NSPasteboardItem, NSPasteboardTypeFileURL,
+    NSPasteboardWriting, NSScrollView,
     NSTableCellView, NSTableColumn, NSTableViewStyle, NSTextField,
     NSUserInterfaceItemIdentification, NSView, NSWorkspace, NSWorkspaceDidMountNotification,
     NSWorkspaceDidUnmountNotification,
@@ -23,7 +24,12 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 const FAVORITES_KEY: &str = "favorites";
+const LOCATIONS_KEY: &str = "sidebarLocations";
 const SAVED_SEARCHES_KEY: &str = "savedSearches";
+/// Pasteboard type for a sidebar row being dragged within the sidebar: "<Section>\t<index>".
+/// Only this private type goes on the pasteboard, never the folder's file URL, so dragging a
+/// row can't move the folder itself.
+const ROW_TYPE: &str = "com.ferrite.sidebar-row";
 
 type OnSelect = Box<dyn Fn(SidebarItem)>;
 /// (paths, destination folder, allowed operations, perform) → operation shown.
@@ -76,15 +82,24 @@ define_class!(
             self.is_group_obj(item)
         }
 
+        #[unsafe(method_id(outlineView:pasteboardWriterForItem:))]
+        fn pasteboard_writer(
+            &self,
+            _ov: &NSOutlineView,
+            item: &AnyObject,
+        ) -> Option<Retained<ProtocolObject<dyn NSPasteboardWriting>>> {
+            self.row_writer(item)
+        }
+
         #[unsafe(method(outlineView:validateDrop:proposedItem:proposedChildIndex:))]
         fn validate_drop(
             &self,
-            _ov: &NSOutlineView,
+            ov: &NSOutlineView,
             info: &ProtocolObject<dyn NSDraggingInfo>,
             item: Option<&AnyObject>,
             index: NSInteger,
         ) -> NSDragOperation {
-            self.drop_operation(info, item, index)
+            self.drop_operation(ov, info, item, index)
         }
 
         #[unsafe(method(outlineView:acceptDrop:item:childIndex:))]
@@ -176,21 +191,127 @@ impl SidebarController {
 
     /// The folder a row stands for, if files can be dropped onto it.
     fn drop_folder(&self, item: Option<&AnyObject>) -> Option<PathBuf> {
-        match self.item_for(item?)? {
-            SidebarItem::Folder(p)
-            | SidebarItem::ICloudDrive(p)
-            | SidebarItem::Volume { path: p, .. } => Some(p),
-            _ => None,
+        self.item_for(item?)?.path().map(Path::to_path_buf)
+    }
+
+    /// A row's section and its index within that section.
+    fn position_of(&self, obj: &AnyObject) -> Option<(SidebarSection, usize)> {
+        self.ivars().groups.borrow().iter().find_map(|g| {
+            g.rows
+                .iter()
+                .position(|r| is(&r.key, obj))
+                .map(|i| (g.section, i))
+        })
+    }
+
+    fn section_of_group(&self, obj: &AnyObject) -> Option<SidebarSection> {
+        self.ivars()
+            .groups
+            .borrow()
+            .iter()
+            .find(|g| is(&g.key, obj))
+            .map(|g| g.section)
+    }
+
+    /// Rows that can be dragged within the sidebar: Favorites, Locations (not the Trash) and
+    /// iCloud Drive.
+    fn row_writer(&self, item: &AnyObject) -> Option<Retained<ProtocolObject<dyn NSPasteboardWriting>>> {
+        let (section, i) = self.position_of(item)?;
+        let row = self.ivars().model.borrow().section(section).get(i).cloned()?;
+        let draggable = match section {
+            SidebarSection::Favorites => true,
+            SidebarSection::Locations | SidebarSection::ICloud => row.path().is_some(),
+            _ => false,
+        };
+        if !draggable {
+            return None;
+        }
+        let pb = NSPasteboardItem::new();
+        pb.setString_forType(&ns(&format!("{section:?}\t{i}")), &ns(ROW_TYPE));
+        Some(ProtocolObject::from_retained(pb))
+    }
+
+    /// Where a drop lands as (section, gap), moving a drop onto a Favorites or Locations row to
+    /// the gap above it so rows can be dropped between others. None: not between rows.
+    fn drop_gap(
+        &self,
+        ov: &NSOutlineView,
+        item: Option<&AnyObject>,
+        index: NSInteger,
+        retarget_rows: bool,
+    ) -> Option<(SidebarSection, usize)> {
+        let item = item?;
+        if index >= 0 {
+            return Some((self.section_of_group(item)?, index as usize));
+        }
+        if !retarget_rows {
+            return None;
+        }
+        let (section, i) = self.position_of(item)?;
+        if !matches!(section, SidebarSection::Favorites | SidebarSection::Locations) {
+            return None;
+        }
+        let key = self.group_key(section)?;
+        // SAFETY: key is a group item of ov.
+        unsafe { ov.setDropItem_dropChildIndex(Some(&key), i as NSInteger) };
+        Some((section, i))
+    }
+
+    /// Plan a drop of the dragged sidebar row (`payload`) into (section, gap).
+    fn plan_row(&self, payload: &str, to: SidebarSection, gap: usize) -> Option<(SidebarDrop, usize)> {
+        let (sec, i) = payload.split_once('\t')?;
+        let from = (section_named(sec)?, i.parse().ok()?);
+        self.ivars().model.borrow().plan_row_drop(from, to, gap)
+    }
+
+    /// Apply a planned drop, save, and redraw.
+    fn apply(&self, d: SidebarDrop) -> bool {
+        let changed = self.ivars().model.borrow_mut().apply_drop(d);
+        if changed {
+            self.save_favorites();
+            self.save_locations();
+            self.rebuild();
+        }
+        changed
+    }
+
+    /// Point the drop indicator at `gap` when the plan moved it (Locations' own rows).
+    fn retarget(&self, ov: &NSOutlineView, section: SidebarSection, from: usize, to: usize) {
+        if from != to
+            && let Some(key) = self.group_key(section)
+        {
+            // SAFETY: key is a group item of ov.
+            unsafe { ov.setDropItem_dropChildIndex(Some(&key), to as NSInteger) };
         }
     }
 
-    /// Onto a folder/volume row → move or copy into it. Between Favorites rows → add a favorite.
+    /// A sidebar row dragged between Favorites or Locations rows → reorder, or add it there.
+    /// Files onto a folder/volume row → move or copy into it. Folders between Favorites or
+    /// Locations rows → add them to that section.
     fn drop_operation(
         &self,
+        ov: &NSOutlineView,
         info: &ProtocolObject<dyn NSDraggingInfo>,
         item: Option<&AnyObject>,
         index: NSInteger,
     ) -> NSDragOperation {
+        if let Some(payload) = row_payload(info) {
+            let Some((section, gap)) = self.drop_gap(ov, item, index, true) else {
+                return NSDragOperation::None;
+            };
+            return match self.plan_row(&payload, section, gap) {
+                Some((d, at)) => {
+                    self.retarget(ov, section, gap, at);
+                    match d {
+                        SidebarDrop::MoveFavorite { .. } | SidebarDrop::MoveLocation { .. } => {
+                            NSDragOperation::Move
+                        }
+                        _ => NSDragOperation::Copy,
+                    }
+                }
+                None => NSDragOperation::None,
+            };
+        }
         if index == -1 {
             if let Some(dest) = self.drop_folder(item) {
                 let paths = super::dragdrop::dragged_paths(info);
@@ -200,12 +321,20 @@ impl SidebarController {
             }
             return NSDragOperation::None;
         }
-        let fav_key = self.group_key(SidebarSection::Favorites);
-        let on_favorites = item.is_some_and(|i| fav_key.as_ref().is_some_and(|k| is(k, i)));
-        if on_favorites && index >= 0 && !dropped_folders(info).is_empty() {
-            NSDragOperation::Link
-        } else {
-            NSDragOperation::None
+        let Some((section, gap)) = self.drop_gap(ov, item, index, false) else {
+            return NSDragOperation::None;
+        };
+        let m = self.ivars().model.borrow();
+        let plan = dropped_folders(info)
+            .iter()
+            .find_map(|f| m.plan_folder_drop(f, section, gap));
+        drop(m);
+        match plan {
+            Some((_, at)) => {
+                self.retarget(ov, section, gap, at);
+                NSDragOperation::Link
+            }
+            None => NSDragOperation::None,
         }
     }
 
@@ -215,6 +344,18 @@ impl SidebarController {
         item: Option<&AnyObject>,
         index: NSInteger,
     ) -> bool {
+        if let Some(payload) = row_payload(info) {
+            // validateDrop already moved a drop onto a row to its group and gap.
+            let Some(section) = item.and_then(|i| self.section_of_group(i)) else {
+                return false;
+            };
+            if index < 0 {
+                return false;
+            }
+            return self
+                .plan_row(&payload, section, index as usize)
+                .is_some_and(|(d, _)| self.apply(d));
+        }
         if index == -1 {
             let Some(dest) = self.drop_folder(item) else {
                 return false;
@@ -224,19 +365,31 @@ impl SidebarController {
                 cb(paths, dest, info.draggingSourceOperationMask(), true) != NSDragOperation::None
             });
         }
-        let folders = dropped_folders(info);
-        if folders.is_empty() {
+        let Some(section) = item.and_then(|i| self.section_of_group(i)) else {
             return false;
-        }
-        {
-            let mut m = self.ivars().model.borrow_mut();
-            for (n, f) in folders.into_iter().enumerate() {
-                m.add_favorite(f, index.max(0) as usize + n);
+        };
+        self.add_folders(section, index.max(0) as usize, dropped_folders(info))
+    }
+
+    /// Add folders to Favorites or Locations starting at `gap`, in order.
+    fn add_folders(&self, section: SidebarSection, gap: usize, folders: Vec<PathBuf>) -> bool {
+        let mut changed = false;
+        let mut gap = gap;
+        for f in folders {
+            let plan = self.ivars().model.borrow().plan_folder_drop(&f, section, gap);
+            if let Some((d, at)) = plan
+                && self.ivars().model.borrow_mut().apply_drop(d)
+            {
+                changed = true;
+                gap = at + 1;
             }
         }
-        self.save_favorites();
-        self.rebuild();
-        true
+        if changed {
+            self.save_favorites();
+            self.save_locations();
+            self.rebuild();
+        }
+        changed
     }
 
     fn cell_for(&self, item: &AnyObject) -> Option<Retained<NSView>> {
@@ -317,11 +470,19 @@ impl SidebarController {
             return;
         }
         let Some(obj) = ov.itemAtRow(row) else { return };
+        let section = self.position_of(&obj).map(|(s, _)| s);
         let item = match self.item_for(&obj) {
             Some(SidebarItem::SavedSearch(s)) => {
                 self.ivars().model.borrow_mut().remove_saved_search(&s.name);
                 self.save_saved_searches();
                 self.rebuild();
+                return;
+            }
+            Some(SidebarItem::Folder(p)) if section == Some(SidebarSection::Locations) => {
+                if self.ivars().model.borrow_mut().remove_location(&p) {
+                    self.save_locations();
+                    self.rebuild();
+                }
                 return;
             }
             Some(item @ SidebarItem::Folder(_)) => item,
@@ -386,6 +547,7 @@ fn describe(it: &SidebarItem) -> (String, &'static str, Option<Retained<NSColor>
         SidebarItem::AirDrop => ("AirDrop".into(), "dot.radiowaves.left.and.right", None),
         SidebarItem::Recents => ("Recents".into(), "clock", None),
         SidebarItem::ICloudDrive(_) => ("iCloud Drive".into(), "icloud", None),
+        SidebarItem::Cloud { name, .. } => (name.clone(), "cloud", None),
         SidebarItem::Volume {
             name, ejectable, ..
         } => (
@@ -509,9 +671,12 @@ impl SidebarController {
         let mut model = SidebarModel::default_for(&home());
         let defaults = super::util::defaults();
         if let Some(saved) = defaults.stringArrayForKey(&ns(FAVORITES_KEY)) {
-            model
-                .set_favorite_folders(saved.iter().map(|s| PathBuf::from(s.to_string())).collect());
+            model.set_favorite_entries(&saved.iter().map(|s| s.to_string()).collect::<Vec<_>>());
         }
+        if let Some(saved) = defaults.stringArrayForKey(&ns(LOCATIONS_KEY)) {
+            model.set_user_locations(saved.iter().map(|s| PathBuf::from(s.to_string())).collect());
+        }
+        model.set_clouds(cloud_dir().map_or_else(Vec::new, |d| crate::model::cloud_drives(&d)));
         if let Some(json) = defaults.stringForKey(&ns(SAVED_SEARCHES_KEY)) {
             model.set_saved_searches(crate::model::saved_searches_from_json(&json.to_string()));
         }
@@ -548,7 +713,16 @@ impl SidebarController {
             ov.setDelegate(Some(ProtocolObject::from_ref(self)));
         }
         // SAFETY: NSPasteboardTypeFileURL is a valid constant.
-        ov.registerForDraggedTypes(&NSArray::from_slice(&[unsafe { NSPasteboardTypeFileURL }]));
+        let row_type = ns(ROW_TYPE);
+        ov.registerForDraggedTypes(&NSArray::from_slice(&[
+            unsafe { NSPasteboardTypeFileURL },
+            &*row_type,
+        ]));
+        // Rows dragged out of the sidebar go nowhere (they carry no file URL).
+        ov.setDraggingSourceOperationMask_forLocal(
+            NSDragOperation::Move | NSDragOperation::Copy,
+            true,
+        );
 
         let menu = NSMenu::new(mtm);
         // SAFETY: plain menu item construction.
@@ -631,13 +805,22 @@ impl SidebarController {
             })
             .collect();
         drop(model);
+        let ov = self.ivars().outline.borrow().clone();
+        // Keep the selected row selected across the reload (rows get new objects).
+        let selected = ov.as_ref().and_then(|ov| {
+            let r = ov.selectedRow();
+            (r >= 0).then(|| ov.itemAtRow(r)).flatten().and_then(|o| self.item_for(&o))
+        });
         *self.ivars().groups.borrow_mut() = groups;
-        if let Some(ov) = self.ivars().outline.borrow().clone() {
+        if let Some(ov) = ov {
             self.ivars().suppress_select.set(true);
             ov.reloadData();
             for g in self.ivars().groups.borrow().iter() {
                 // SAFETY: g.key is an item of ov.
                 unsafe { ov.expandItem(Some(&g.key)) };
+            }
+            if let Some(want) = selected {
+                self.select_item_quietly(&ov, &want);
             }
             self.ivars().suppress_select.set(false);
         }
@@ -690,19 +873,92 @@ impl SidebarController {
     }
 
     fn save_favorites(&self) {
-        let paths: Vec<Retained<NSString>> = self
+        let entries = self.ivars().model.borrow().favorite_entries();
+        save_strings(FAVORITES_KEY, entries.iter().map(String::as_str));
+    }
+
+    fn save_locations(&self) {
+        let paths: Vec<String> = self
             .ivars()
             .model
             .borrow()
-            .favorite_folders()
+            .user_locations()
             .iter()
-            .map(|p| ns(&p.to_string_lossy()))
+            .map(|p| p.to_string_lossy().into_owned())
             .collect();
-        let arr = NSArray::from_retained_slice(&paths);
-        // SAFETY: an NSArray of NSString is a valid property-list value.
-        unsafe {
-            super::util::defaults().setObject_forKey(Some(&arr), &ns(FAVORITES_KEY))
+        save_strings(LOCATIONS_KEY, paths.iter().map(String::as_str));
+    }
+
+    fn select_item_quietly(&self, ov: &NSOutlineView, want: &SidebarItem) {
+        let key = self
+            .ivars()
+            .groups
+            .borrow()
+            .iter()
+            .flat_map(|g| g.rows.iter())
+            .find(|r| &r.item == want)
+            .map(|r| r.key.clone());
+        if let Some(k) = key {
+            // SAFETY: k is an item of ov.
+            let row = unsafe { ov.rowForItem(Some(&k)) };
+            if row >= 0 {
+                ov.selectRowIndexes_byExtendingSelection(
+                    &objc2_foundation::NSIndexSet::indexSetWithIndex(row as usize),
+                    false,
+                );
+            }
+        }
+    }
+
+    /// Drag the row at `from` (section, index) into the gap `gap` of section `to`, as a drop in
+    /// the sidebar would (background checks). True if the sidebar changed.
+    pub fn test_row_drop(&self, from: &str, index: usize, to: &str, gap: usize) -> bool {
+        let Some(to) = section_named(to) else { return false };
+        self.plan_row(&format!("{from}\t{index}"), to, gap)
+            .is_some_and(|(d, _)| self.apply(d))
+    }
+
+    /// Drop a folder between rows of `to` (background checks), as from a file list.
+    pub fn test_folder_drop(&self, to: &str, gap: usize, folder: PathBuf) -> bool {
+        section_named(to).is_some_and(|s| self.add_folders(s, gap, vec![folder]))
+    }
+
+    /// Remove a row the user added (Favorites or Locations folder), as its menu item does.
+    pub fn test_remove(&self, section: &str, index: usize) -> bool {
+        let Some(s) = section_named(section) else { return false };
+        let item = self.ivars().model.borrow().section(s).get(index).cloned();
+        let changed = match (s, item) {
+            (SidebarSection::Locations, Some(SidebarItem::Folder(p))) => {
+                self.ivars().model.borrow_mut().remove_location(&p)
+            }
+            (SidebarSection::Favorites, Some(SidebarItem::Folder(_))) => {
+                self.ivars().model.borrow_mut().remove_favorite(index);
+                true
+            }
+            _ => false,
         };
+        if changed {
+            self.save_favorites();
+            self.save_locations();
+            self.rebuild();
+        }
+        changed
+    }
+
+    /// The titles of a section's rows, in order, as drawn (background checks).
+    pub fn test_titles(&self, section: &str) -> Vec<String> {
+        let Some(s) = section_named(section) else { return Vec::new() };
+        let Some(ov) = self.ivars().outline.borrow().clone() else { return Vec::new() };
+        let Some(key) = self.group_key(s) else { return Vec::new() };
+        // SAFETY: key is a group item of ov.
+        let n = unsafe { ov.numberOfChildrenOfItem(Some(&key)) };
+        (0..n)
+            .filter_map(|i| {
+                // SAFETY: i < number of children.
+                let obj = unsafe { ov.child_ofItem(i, Some(&key)) }?;
+                self.item_for(&obj).map(|it| describe(&it).0)
+            })
+            .collect()
     }
 
     fn refresh_volumes_model(&self) {
@@ -737,6 +993,9 @@ impl SidebarController {
 
     fn refresh_volumes(&self) {
         self.refresh_volumes_model();
+        // A cloud provider's folder can come or go with its app (and some mount as volumes).
+        let clouds = cloud_dir().map_or_else(Vec::new, |d| crate::model::cloud_drives(&d));
+        self.ivars().model.borrow_mut().set_clouds(clouds);
         self.rebuild();
     }
 
@@ -770,11 +1029,7 @@ impl SidebarController {
         let key = groups
             .iter()
             .flat_map(|g| g.rows.iter())
-            .find(|r| match &r.item {
-                SidebarItem::Folder(f) | SidebarItem::ICloudDrive(f) => f == p,
-                SidebarItem::Volume { path, .. } => path == p,
-                _ => false,
-            });
+            .find(|r| r.item.path() == Some(p));
         self.ivars().suppress_select.set(true);
         match key {
             Some(r) => {
@@ -792,6 +1047,41 @@ impl SidebarController {
         }
         self.ivars().suppress_select.set(false);
     }
+}
+
+/// The sidebar row being dragged within the sidebar, if this drag is one.
+fn row_payload(info: &ProtocolObject<dyn NSDraggingInfo>) -> Option<String> {
+    info.draggingPasteboard()
+        .stringForType(&ns(ROW_TYPE))
+        .map(|s| s.to_string())
+}
+
+fn section_named(name: &str) -> Option<SidebarSection> {
+    Some(match name.to_ascii_lowercase().as_str() {
+        "favorites" => SidebarSection::Favorites,
+        "icloud" => SidebarSection::ICloud,
+        "locations" => SidebarSection::Locations,
+        "network" => SidebarSection::Network,
+        "savedsearches" => SidebarSection::SavedSearches,
+        "tools" => SidebarSection::Tools,
+        "tags" => SidebarSection::Tags,
+        _ => return None,
+    })
+}
+
+/// Where cloud providers keep their folders. Test runs use `FERRITE_CLOUD_DIR`, or none.
+fn cloud_dir() -> Option<PathBuf> {
+    if let Some(d) = super::util::test_override("FERRITE_CLOUD_DIR") {
+        return Some(d);
+    }
+    (!super::util::background_mode()).then(|| home().join("Library/CloudStorage"))
+}
+
+fn save_strings<'a>(key: &str, items: impl Iterator<Item = &'a str>) {
+    let v: Vec<Retained<NSString>> = items.map(ns).collect();
+    let arr = NSArray::from_retained_slice(&v);
+    // SAFETY: an NSArray of NSString is a valid property-list value.
+    unsafe { super::util::defaults().setObject_forKey(Some(&arr), &ns(key)) };
 }
 
 fn resource_value(u: &NSURL, key: &NSString) -> Option<Retained<AnyObject>> {

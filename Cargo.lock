@@ -24,7 +24,7 @@ dependencies = [
 
 [[package]]
 name = "app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "block2",
  "disktools",
@@ -238,7 +238,7 @@ checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
 
 [[package]]
 name = "disktools"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "blake3",
  "fs-core",
@@ -343,7 +343,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "fs-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "libc",
  "objc2",
@@ -417,7 +417,7 @@ checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 
 [[package]]
 name = "index"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "dispatch2",
  "fs-core",
@@ -1022,7 +1022,7 @@ checksum = "4a6394b9e965e73d0a289ee54f589087e2c676aedf60885baf52c76b771e4958"
 
 [[package]]
 name = "preview"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "csv-core",
  "flate2",
@@ -1044,7 +1044,7 @@ dependencies = [
 
 [[package]]
 name = "preview_ui"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "block2",
  "dispatch2",
@@ -1102,7 +1102,7 @@ dependencies = [
 
 [[package]]
 name = "query"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "fs-core",
  "index",

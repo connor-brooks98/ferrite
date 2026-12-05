@@ -4,6 +4,7 @@
 #
 #   scripts/release.sh                 universal build, Developer ID sign, notarize, staple
 #   scripts/release.sh --upload        ...then attach the DMG and zip to the GitHub release v<version>
+#                                      and point the Homebrew tap's cask at the new DMG
 #   scripts/release.sh --dry-run       sign with any identity, verify, skip notarization
 #   scripts/release.sh --app PATH      use an existing Ferrite.app instead of building
 #
@@ -13,6 +14,9 @@
 #   FERRITE_RELEASE_IDENTITY   signing identity (default: the first "Developer ID Application")
 #   FERRITE_NOTARY_PROFILE     notarytool keychain profile (default: ferrite-notary)
 #   FERRITE_RELEASE_REPO       GitHub repo for --upload (default: connor-brooks98/ferrite)
+#   FERRITE_TAP_REPO           Homebrew tap updated by --upload (default: connor-brooks98/homebrew-ferrite;
+#                              set it empty to skip). Commits use FERRITE_TAP_EMAIL (default: the
+#                              GitHub no-reply address).
 set -euo pipefail
 cd "${0:A:h}/.."
 export PATH="/opt/homebrew/opt/rustup/bin:$HOME/.cargo/bin:$PATH"
@@ -122,5 +126,26 @@ if (( UPLOAD )); then
   REPO="${FERRITE_RELEASE_REPO:-connor-brooks98/ferrite}"
   gh release upload "v$VERSION" "$DMG" "$ZIP" --repo "$REPO" --clobber
   echo "   uploaded to $REPO v$VERSION"
+
+  # ---- Homebrew tap: point Casks/ferrite.rb at this DMG ----
+  TAP="${FERRITE_TAP_REPO-connor-brooks98/homebrew-ferrite}"
+  if [[ -n "$TAP" ]]; then
+    SHA=$(shasum -a 256 "$DMG" | cut -d' ' -f1)
+    TAPDIR="$OUT/tap"
+    rm -rf "$TAPDIR"
+    gh repo clone "$TAP" "$TAPDIR" -- -q
+    CASK="$TAPDIR/Casks/ferrite.rb"
+    sed -i '' -E "s/^  version \"[^\"]*\"/  version \"$VERSION\"/; s/^  sha256 \"[^\"]*\"/  sha256 \"$SHA\"/" "$CASK"
+    if git -C "$TAPDIR" diff --quiet; then
+      echo "   tap already at $VERSION"
+    else
+      git -C "$TAPDIR" -c user.name="${FERRITE_TAP_NAME:-connor-brooks98}" \
+        -c user.email="${FERRITE_TAP_EMAIL:-247718836+connor-brooks98@users.noreply.github.com}" \
+        commit -qam "ferrite $VERSION"
+      git -C "$TAPDIR" push -q
+      echo "   tap $TAP: ferrite $VERSION"
+    fi
+    rm -rf "$TAPDIR"
+  fi
 fi
 echo "== done: $DMG"

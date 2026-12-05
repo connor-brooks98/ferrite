@@ -212,6 +212,13 @@ printf 'wait 800\nemptytrash confirm\nwait 800\ntrashpath %s\nwait 300\nquit\n' 
 run $WORK/refuse.txt /dev/null $ROUT /dev/null FERRITE_TOOLS_DIR=
 REFUSE_KEPT=$(ls $TRASH/keep.txt $D/other.txt 2>/dev/null | wc -l | tr -d ' ')
 HISTORY=$(ls $TOOLS)
+# A Trash Ferrite may not list (macOS guards ~/.Trash without Full Disk Access): the view says
+# so instead of looking empty. A mode-000 stand-in folder gives the same EACCES/EPERM.
+LOCKED=$WORK/locked-trash; mkdir -p $LOCKED; printf 'x\n' > $LOCKED/hidden.txt; chmod 000 $LOCKED
+LOUT=$WORK/locked.jsonl; : > $LOUT
+printf 'wait 800\nsidebar trash\nwait 1500\ndump trash-locked\nquit\n' > $WORK/locked.txt
+run $WORK/locked.txt /dev/null $LOUT /dev/null FERRITE_TRASH_DIR=$LOCKED
+chmod 755 $LOCKED
 # Index modes. (1) Build a small index read-write in a temp folder; (2) open it READ-ONLY and
 # check nothing in that folder changed (names, sizes, mtimes); (3) read-only on an empty folder
 # builds nothing; (4) a test run without FERRITE_INDEX_DIR has no index at all.
@@ -235,7 +242,7 @@ run $WORK/idx-off.txt /dev/null $IOUT /dev/null FERRITE_INDEX_DIR= FERRITE_INDEX
 [[ -n ${KEEP_OUT:-} ]] && cat $OUT $VOUT $POUT $PVOUT $IOUT $DVOUT $SVOUT > $KEEP_OUT
 
 # ---- checks ----
-python3 - $OUT $VOUT $PVOUT $TRASH_LEFT $D $ROUT $REFUSE_KEPT "$HISTORY" $IOUT $RO_SAME $RO_EMPTY_FILES $DVOUT $SVOUT <<'PY'
+python3 - $OUT $VOUT $PVOUT $TRASH_LEFT $D $ROUT $REFUSE_KEPT "$HISTORY" $IOUT $RO_SAME $RO_EMPTY_FILES $DVOUT $SVOUT $LOUT <<'PY'
 import json, sys
 def load(p):
     return [json.loads(l) for l in open(p) if l.strip()]
@@ -381,5 +388,8 @@ check("index: read-only changed nothing in its folder (names, sizes, mtimes)", r
 check("index: read-only on an empty folder builds nothing", ro_empty_files == 0 and len(st) >= 3 and "Unavailable" in st[2],
       f"{ro_empty_files} files; {st[2:3]}")
 check("index: a test run without FERRITE_INDEX_DIR has no index", len(st) >= 4 and "no index in this test run" in st[3], st[3:4])
+lk = next((l for l in load(sys.argv[14]) if l.get("label") == "trash-locked"), {})
+check("an unreadable Trash asks for Full Disk Access instead of looking empty",
+      "Full Disk Access" in lk.get("overlay", ""), repr(lk.get("overlay")))
 sys.exit(1 if fails else 0)
 PY

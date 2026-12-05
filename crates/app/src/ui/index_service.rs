@@ -930,7 +930,7 @@ pub fn maybe_prompt_full_disk_access(mtm: objc2_foundation::MainThreadMarker) {
     let alert = objc2_app_kit::NSAlert::new(mtm);
     alert.setMessageText(&ns("Let Ferrite search your whole Mac"));
     alert.setInformativeText(&ns(
-        "Ferrite needs Full Disk Access to search your whole Mac. Without it, some folders (like Mail and Messages) can't be indexed.\n\nIn System Settings, turn on Ferrite under Privacy & Security → Full Disk Access.",
+        "Ferrite needs Full Disk Access to search your whole Mac and to show what's in the Trash. Without it, the Trash looks empty and some folders (like Mail and Messages) can't be indexed.\n\nIn System Settings, turn on Ferrite under Privacy & Security → Full Disk Access.",
     ));
     alert.addButtonWithTitle(&ns("Open System Settings"));
     alert.addButtonWithTitle(&ns("Not Now"));

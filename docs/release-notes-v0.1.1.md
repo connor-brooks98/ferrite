@@ -1,0 +1,29 @@
+Ferrite 0.1.1 fixes the Trash on new installs and lets you arrange the sidebar.
+
+## Fixed
+
+- **Trash looked empty on a fresh install.** macOS lets an app move files to the Trash but not list it until the app has Full Disk Access. Ferrite now says so in the Trash view, with where to turn access on, instead of showing "No items". Your files were never lost: they were in the Trash all along.
+
+## New
+
+- **Reorder Favorites:** drag any Favorites row, AirDrop and Recents included. The order is kept.
+- **Cloud drives in Locations:** Google Drive, OneDrive, Dropbox, Box and other providers that keep a folder in `~/Library/CloudStorage` appear in Locations by name.
+- **Your own Locations:** drop a folder, iCloud Drive or a favorite into Locations to keep it there. Drag to reorder, and right-click › Remove from Sidebar to take it out.
+
+## Install
+
+With Homebrew:
+
+```sh
+brew install --cask connor-brooks98/ferrite/ferrite
+```
+
+Or download **Ferrite-0.1.1.dmg** below, open it, and drag Ferrite to Applications. It is signed with a Developer ID, notarized by Apple, and runs on Apple silicon and Intel Macs with macOS 15 or later. Then turn on Ferrite in System Settings › Privacy & Security › Full Disk Access, and reopen it: Ferrite needs that to show the Trash and index the whole disk.
+
+SHA-256:
+- `Ferrite-0.1.1.dmg`: `DMG_SHA`
+- `Ferrite-0.1.1.zip`: `ZIP_SHA`
+
+## License
+
+MIT.
