@@ -15,7 +15,9 @@ Ferrite 0.1.1 fixes the Trash on new installs and lets you arrange the sidebar.
 With Homebrew:
 
 ```sh
-brew install --cask connor-brooks98/ferrite/ferrite
+brew tap connor-brooks98/ferrite
+brew trust connor-brooks98/ferrite   # once; Homebrew 7 and later only load taps you trust
+brew install --cask ferrite
 ```
 
 Or download **Ferrite-0.1.1.dmg** below, open it, and drag Ferrite to Applications. It is signed with a Developer ID, notarized by Apple, and runs on Apple silicon and Intel Macs with macOS 15 or later. Then turn on Ferrite in System Settings › Privacy & Security › Full Disk Access, and reopen it: Ferrite needs that to show the Trash and index the whole disk.

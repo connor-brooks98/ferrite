@@ -11,7 +11,9 @@ Status: milestones M1 to M4 are done. Network support and polish are still plann
 With [Homebrew](https://brew.sh):
 
 ```sh
-brew install --cask connor-brooks98/ferrite/ferrite
+brew tap connor-brooks98/ferrite
+brew trust connor-brooks98/ferrite   # once; Homebrew 7 and later only load taps you trust
+brew install --cask ferrite
 ```
 
 Or download the DMG from [Releases](https://github.com/connor-brooks98/ferrite/releases), open it, and drag Ferrite to Applications. Then turn on Ferrite in System Settings › Privacy & Security › Full Disk Access: macOS needs it before Ferrite can show the Trash or index the whole disk.
