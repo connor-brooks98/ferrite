@@ -26,6 +26,10 @@ brew install --cask ferrite          # or: brew upgrade --cask ferrite
 
 Or download **Ferrite-0.1.2.dmg** below, open it, and drag Ferrite to Applications. It is signed with a Developer ID, notarized by Apple, and runs on Apple silicon and Intel Macs with macOS 15 or later. Then turn on Ferrite in System Settings › Privacy & Security › Full Disk Access, and reopen it: Ferrite needs that to show the Trash and index the whole disk.
 
+SHA-256:
+- `Ferrite-0.1.2.dmg`: `797167eb8030f8d148dc39beb63e5e9bc18261e20d09fbd1a8b6b6620f01fbc2`
+- `Ferrite-0.1.2.zip`: `3f102a4d0fcacadcdb498e61f8d11e7443724c3240768d62c0eaac35effaddce`
+
 ## License
 
 MIT.
