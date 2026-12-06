@@ -88,6 +88,7 @@ pub fn build_main_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
                 none,
             ),
             sep(mtm),
+            i("Check for Updates…", sel!(checkForUpdates:), "", none),
             i("Settings…", sel!(showSettings:), ",", CMD),
             sep(mtm),
             services_host,

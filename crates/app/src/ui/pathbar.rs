@@ -5,8 +5,8 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::sel;
 use objc2_app_kit::{
-    NSColor, NSControlSize, NSFont, NSLayoutConstraint, NSPathControl, NSPathStyle, NSTextField,
-    NSView,
+    NSColor, NSControlSize, NSFont, NSLayoutConstraint, NSPathControl, NSPathStyle,
+    NSProgressIndicator, NSProgressIndicatorStyle, NSTextField, NSView,
 };
 use objc2_foundation::{
     MainThreadMarker, NSArray, NSByteCountFormatter, NSByteCountFormatterCountStyle, NSNumber,
@@ -20,7 +20,12 @@ pub struct PathBar {
     pub view: Retained<NSView>,
     path: Retained<NSPathControl>,
     status: Retained<NSTextField>,
+    /// The first scan's progress (hidden otherwise); its width goes to 0 while hidden.
+    progress: Retained<NSProgressIndicator>,
+    progress_width: Retained<NSLayoutConstraint>,
 }
+
+const PROGRESS_WIDTH: f64 = 120.0;
 
 impl PathBar {
     /// `target` receives `pathClicked:` with the NSPathControl as sender.
@@ -38,7 +43,15 @@ impl PathBar {
         let status = NSTextField::labelWithString(&ns(""), mtm);
         status.setFont(Some(&NSFont::systemFontOfSize(11.0)));
         status.setTextColor(Some(&NSColor::secondaryLabelColor()));
-        let views: [&NSView; 2] = [&path, &status];
+        let progress = NSProgressIndicator::new(mtm);
+        progress.setStyle(NSProgressIndicatorStyle::Bar);
+        progress.setControlSize(NSControlSize::Small);
+        progress.setIndeterminate(false);
+        progress.setMinValue(0.0);
+        progress.setMaxValue(1.0);
+        progress.setHidden(true);
+        let progress_width = progress.widthAnchor().constraintEqualToConstant(0.0);
+        let views: [&NSView; 3] = [&path, &progress, &status];
         for v in views {
             v.setTranslatesAutoresizingMaskIntoConstraints(false);
             view.addSubview(v);
@@ -53,7 +66,14 @@ impl PathBar {
             path.centerYAnchor()
                 .constraintEqualToAnchor(&view.centerYAnchor()),
             path.trailingAnchor()
-                .constraintLessThanOrEqualToAnchor_constant(&status.leadingAnchor(), -12.0),
+                .constraintLessThanOrEqualToAnchor_constant(&progress.leadingAnchor(), -12.0),
+            progress
+                .trailingAnchor()
+                .constraintEqualToAnchor_constant(&status.leadingAnchor(), -8.0),
+            progress
+                .centerYAnchor()
+                .constraintEqualToAnchor(&view.centerYAnchor()),
+            progress_width.clone(),
             status
                 .trailingAnchor()
                 .constraintEqualToAnchor_constant(&view.trailingAnchor(), -10.0),
@@ -62,7 +82,7 @@ impl PathBar {
                 .constraintEqualToAnchor(&view.centerYAnchor()),
             view.heightAnchor().constraintEqualToConstant(BAR_HEIGHT),
         ]));
-        Self { view, path, status }
+        Self { view, path, status, progress, progress_width }
     }
 
     pub fn set_location(&self, p: &Path) {
@@ -90,6 +110,26 @@ impl PathBar {
 
     pub fn status_text(&self) -> String {
         self.status.stringValue().to_string()
+    }
+
+    /// Show the scan's progress bar at `fraction` (0…1), or hide it (None).
+    pub fn set_progress(&self, fraction: Option<f64>) {
+        match fraction {
+            Some(f) => {
+                self.progress.setDoubleValue(f);
+                self.progress.setHidden(false);
+                self.progress_width.setConstant(PROGRESS_WIDTH);
+            }
+            None => {
+                self.progress.setHidden(true);
+                self.progress_width.setConstant(0.0);
+            }
+        }
+    }
+
+    /// The progress bar's value while shown (background checks).
+    pub fn progress_value(&self) -> Option<f64> {
+        (!self.progress.isHidden()).then(|| self.progress.doubleValue())
     }
 }
 

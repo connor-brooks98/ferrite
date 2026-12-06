@@ -19,6 +19,8 @@ pub enum Status {
     Starting,
     Indexing {
         entries: u64,
+        /// About how many items the disk holds (None: unknown).
+        estimate: Option<u64>,
     },
     Ready {
         entries: u64,
@@ -130,6 +132,8 @@ fn retry_ok(root: &Path) -> bool {
 enum Cmd {
     Add(PathBuf),
     Remove(PathBuf),
+    /// Settings › Search › Rebuild Index: every volume, in the background.
+    Rebuild,
 }
 
 struct Service {
@@ -302,13 +306,44 @@ pub fn status() -> Status {
         .unwrap_or(Status::Starting)
 }
 
+/// When the current first scan started (for its time-left estimate).
+static SCAN_STARTED: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
+/// The status bar's progress bar (first scan only) and text ("" once ready).
+pub fn progress() -> (Option<f64>, String) {
+    match status() {
+        Status::Indexing { entries, estimate } => {
+            let secs = SCAN_STARTED.lock().unwrap().map_or(0.0, |t| t.elapsed().as_secs_f64());
+            crate::model::scan_progress(entries, estimate, secs)
+        }
+        _ => (None, status_text()),
+    }
+}
+
+/// About how many items a first scan of `root` will find: the file system's count of files in
+/// use. The boot volume's scan also covers the Data volume (through its firmlinks).
+pub(crate) fn estimate_items(root: &Path) -> Option<u64> {
+    let used = |p: &Path| -> Option<u64> {
+        use std::os::unix::ffi::OsStrExt;
+        let c = std::ffi::CString::new(p.as_os_str().as_bytes()).ok()?;
+        // SAFETY: statfs fills a plain struct; c is a valid C string.
+        let mut st: libc::statfs = unsafe { std::mem::zeroed() };
+        (unsafe { libc::statfs(c.as_ptr(), &mut st) } == 0).then(|| st.f_files.saturating_sub(st.f_ffree))
+    };
+    if root == Path::new("/") {
+        let data = used(Path::new("/System/Volumes/Data")).unwrap_or(0);
+        return used(root).map(|n| n + data);
+    }
+    used(root)
+}
+
 /// Text for the status bar while indexing ("" once ready).
 pub fn status_text() -> String {
     match status() {
-        Status::Indexing { entries } => format!("Indexing… {} items", group(entries)),
+        Status::Indexing { entries, estimate } => crate::model::scan_progress(entries, estimate, 0.0).1,
         Status::Starting => "Preparing search…".into(),
         Status::Ready { .. } => String::new(),
-        Status::Refreshing { .. } => "Refreshing index…".into(),
+        Status::Refreshing { .. } => "Rebuilding the search index in the background…".into(),
         Status::Unavailable(why) => format!("Search unavailable: {why}"),
     }
 }
@@ -333,6 +368,46 @@ pub fn add_volume(root: PathBuf) {
             .is_some_and(|n| n.to_string_lossy().starts_with("FerriteTest"));
     if let (Some(s), true, false) = (svc(), allowed, *mode() == IndexMode::Off) {
         let _ = s.cmd.lock().unwrap().send(Cmd::Add(root));
+    }
+}
+
+/// Build every volume's index again in the background (searches keep using the old one until
+/// the new one is ready). False when there's no index to rebuild.
+pub fn rebuild_all() -> bool {
+    match svc() {
+        Some(s) if !read_only() && *mode() != IndexMode::Off => s.cmd.lock().unwrap().send(Cmd::Rebuild).is_ok(),
+        _ => false,
+    }
+}
+
+/// (items in the index, bytes its files take on disk); None without an index.
+pub fn index_usage() -> Option<(u64, u64)> {
+    if *mode() == IndexMode::Off {
+        return None;
+    }
+    let entries = svc()?.vols.try_read().ok()?.iter().map(|v| v.idx.base.len() as u64).sum();
+    let bytes = std::fs::read_dir(index_dir())
+        .ok()?
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("index-"))
+        .filter_map(|e| e.metadata().ok())
+        .map(|m| m.len())
+        .sum();
+    Some((entries, bytes))
+}
+
+/// Test hook: show a first scan at `entries` of `estimate` items, started `secs` ago.
+pub fn test_fake_scan(entries: u64, estimate: Option<u64>, secs: u64) {
+    *SCAN_STARTED.lock().unwrap() = std::time::Instant::now().checked_sub(Duration::from_secs(secs));
+    set_status(Status::Indexing { entries, estimate });
+}
+
+/// Test hook: put back the real status after `test_fake_scan`.
+pub fn test_end_fake_scan() {
+    if *mode() == IndexMode::Off {
+        set_status(Status::Unavailable("no index in this test run".into()));
+    } else if svc().is_some() {
+        set_status(ready_status());
     }
 }
 
@@ -499,6 +574,13 @@ fn run(rx: Receiver<Cmd>) {
                         .unwrap()
                         .retain(|v| v.root != root);
                     FAILED.lock().unwrap().retain(|(r, _, _)| *r != root);
+                }
+                Cmd::Rebuild => {
+                    let roots: Vec<PathBuf> =
+                        svc().unwrap().vols.read().unwrap().iter().map(|v| v.root.clone()).collect();
+                    for r in roots {
+                        refresh_volume(&r);
+                    }
                 }
             }
         }
@@ -854,11 +936,15 @@ fn build_with_helper(
         .map(|v| v.idx.base.len() as u64)
         .sum();
     let refreshing = before > 0 && priority == Priority::Background;
+    let estimate = if refreshing { None } else { estimate_items(root).map(|n| before + n) };
+    if !refreshing {
+        *SCAN_STARTED.lock().unwrap() = Some(std::time::Instant::now());
+    }
     let progress = |entries: u64| {
         if refreshing {
             Status::Refreshing { entries }
         } else {
-            Status::Indexing { entries }
+            Status::Indexing { entries, estimate }
         }
     };
     set_status(progress(before));

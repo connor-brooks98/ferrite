@@ -61,12 +61,16 @@ unsafe extern "C" {
         options: u32,
         out_ref: *mut *mut c_void,
     ) -> i32;
+    fn UnregisterEventHotKey(hotkey: *mut c_void) -> i32;
 }
+
+/// The handler is installed once; the registered shortcut can change (Settings).
+static HANDLER_INSTALLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static HOTKEY_REF: std::sync::atomic::AtomicPtr<c_void> =
+    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 
 const K_EVENT_CLASS_KEYBOARD: u32 = u32::from_be_bytes(*b"keyb");
 const K_EVENT_HOT_KEY_PRESSED: u32 = 5;
-pub const SPACE: u32 = 49;
-pub const OPTION_KEY: u32 = 1 << 11;
 
 extern "C" fn hotkey_pressed(_call: *mut c_void, _event: *mut c_void, _data: *mut c_void) -> i32 {
     // Carbon delivers application-target events on the main thread.
@@ -76,27 +80,33 @@ extern "C" fn hotkey_pressed(_call: *mut c_void, _event: *mut c_void, _data: *mu
     0
 }
 
-/// Register the global shortcut. Errors are Carbon `OSStatus` codes.
+/// Register the global shortcut in place of the current one. Errors are Carbon `OSStatus`
+/// codes (the old shortcut is gone either way).
 pub fn register(keycode: u32, mods: u32) -> Result<(), i32> {
+    use std::sync::atomic::Ordering;
     let spec = EventTypeSpec {
         event_class: K_EVENT_CLASS_KEYBOARD,
         event_kind: K_EVENT_HOT_KEY_PRESSED,
     };
     let mut handler_ref = std::ptr::null_mut();
     let mut hotkey_ref = std::ptr::null_mut();
+    unregister();
     // SAFETY: plain Carbon calls with valid pointers; the handler is a static function.
     unsafe {
         let target = GetApplicationEventTarget();
-        let st = InstallEventHandler(
-            target,
-            hotkey_pressed,
-            1,
-            &spec,
-            std::ptr::null_mut(),
-            &mut handler_ref,
-        );
-        if st != 0 {
-            return Err(st);
+        if !HANDLER_INSTALLED.load(Ordering::Relaxed) {
+            let st = InstallEventHandler(
+                target,
+                hotkey_pressed,
+                1,
+                &spec,
+                std::ptr::null_mut(),
+                &mut handler_ref,
+            );
+            if st != 0 {
+                return Err(st);
+            }
+            HANDLER_INSTALLED.store(true, Ordering::Relaxed);
         }
         let id = EventHotKeyID {
             signature: u32::from_be_bytes(*b"FRRT"),
@@ -107,23 +117,51 @@ pub fn register(keycode: u32, mods: u32) -> Result<(), i32> {
             return Err(st);
         }
     }
+    HOTKEY_REF.store(hotkey_ref, Ordering::Relaxed);
     Ok(())
 }
 
-/// At launch: ⌥Space, or a one-time notice if another app owns it. Skipped in background checks.
+/// Remove the global shortcut (if one is registered).
+pub fn unregister() {
+    let old = HOTKEY_REF.swap(std::ptr::null_mut(), std::sync::atomic::Ordering::Relaxed);
+    if !old.is_null() {
+        // SAFETY: old came from RegisterEventHotKey and is unregistered only once.
+        unsafe { UnregisterEventHotKey(old) };
+    }
+}
+
+/// Use `h` as the quick-search shortcut (Settings). Background checks never touch the real
+/// global shortcut. Err: the reason to show.
+pub fn apply_hotkey(h: crate::model::Hotkey) -> Result<(), String> {
+    if background_mode() {
+        return Ok(());
+    }
+    match h.combo {
+        None => {
+            unregister();
+            Ok(())
+        }
+        Some((key, mods)) => register(key, mods).map_err(|st| {
+            eprintln!("Ferrite: couldn't register {} (OSStatus {st})", h.title);
+            format!("{} is used by another app. Pick another shortcut.", h.title)
+        }),
+    }
+}
+
+/// At launch: the saved shortcut (⌥Space by default), or a one-time notice if another app owns it. Skipped in background checks.
 pub fn install(mtm: MainThreadMarker) {
     if background_mode() {
         return;
     }
-    if let Err(status) = register(SPACE, OPTION_KEY) {
-        eprintln!("Ferrite: couldn't register ⌥Space (OSStatus {status})");
+    let h = super::prefs::load_hotkey();
+    if apply_hotkey(h).is_err() {
         let defaults = super::util::defaults();
         if !defaults.boolForKey(&ns("hotkeyNoticeShown")) {
             defaults.setBool_forKey(true, &ns("hotkeyNoticeShown"));
             let alert = objc2_app_kit::NSAlert::new(mtm);
-            alert.setMessageText(&ns("⌥Space is used by another app"));
+            alert.setMessageText(&ns(&format!("{} is used by another app", h.title)));
             alert.setInformativeText(&ns(
-                "Ferrite's quick search shortcut couldn't be set. You'll be able to change it in Settings.",
+                "Ferrite's quick search shortcut couldn't be set. Pick another one in Settings › Search.",
             ));
             alert.runModal();
         }
@@ -362,7 +400,8 @@ impl QuickPanel {
             .unwrap_or_default()
             .as_secs() as i64;
         let tz = objc2_foundation::NSTimeZone::localTimeZone().secondsFromGMT() as i32;
-        let q = query::parse(&text, now, tz, &home());
+        let mut q = query::parse(&text, now, tz, &home());
+        q.excluded = super::prefs::load_search_exclusions();
         if q.is_empty() {
             self.set_rows(Vec::new());
             return;

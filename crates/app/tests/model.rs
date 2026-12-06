@@ -1,6 +1,8 @@
 use app::model::{
+    Appearance, InstallWay, Version, check_due, install_way, parse_release,
     BrowserState, LruCache, SidebarItem, SidebarModel, SidebarSection, ViewMode, WindowPrefs,
     nearest_existing_ancestor, AIRDROP_ENTRY, RECENTS_ENTRY, SidebarDrop, cloud_drives, cloud_titles,
+    Hotkey, NewWindowAt, SidebarShow, scan_progress,
 };
 use fs_core::SortKey;
 use std::fs;
@@ -518,4 +520,176 @@ fn drops_between_rows_reorder_or_add() {
     assert!(m.remove_location(&docs));
     assert!(m.remove_location(&icloud));
     assert_eq!(m.section(Locations).len(), 2);
+}
+
+#[test]
+fn versions_parse_and_compare() {
+    assert_eq!(Version::parse("v0.1.2"), Some(Version(0, 1, 2)));
+    assert_eq!(Version::parse("0.2"), Some(Version(0, 2, 0)));
+    assert_eq!(Version::parse(" 1.10.0\n"), Some(Version(1, 10, 0)));
+    assert_eq!(Version::parse("latest"), None);
+    assert!(Version(0, 1, 10) > Version(0, 1, 9));
+    assert!(Version(0, 2, 0) > Version(0, 1, 99));
+    assert_eq!(Version::current().to_string(), env!("CARGO_PKG_VERSION"));
+}
+
+fn release_json(tag: &str, asset: &str, url: &str, digest: Option<&str>, body: &str) -> String {
+    let mut a = serde_json::json!({"name": asset, "browser_download_url": url});
+    if let Some(d) = digest {
+        a["digest"] = d.into();
+    }
+    serde_json::json!({"tag_name": tag, "body": body, "draft": false, "prerelease": false,
+        "assets": [{"name": "Ferrite-x.zip", "browser_download_url": "https://e/x.zip"}, a]})
+    .to_string()
+}
+
+#[test]
+fn releases_need_the_dmg_an_https_link_and_a_checksum() {
+    let sha = "9dd3a67b15fede968072949ec7c0aaea3158e19cbc8e4557e5ea91319bbd6fa7";
+    let url = "https://github.com/x/releases/download/v0.1.2/Ferrite-0.1.2.dmg";
+    let r = parse_release(&release_json("v0.1.2", "Ferrite-0.1.2.dmg", url, Some(&format!("sha256:{sha}")), "notes"), false).unwrap();
+    assert_eq!((r.version, r.dmg_url.as_str(), r.dmg_sha256.as_str(), r.notes.as_str()), (Version(0, 1, 2), url, sha, "notes"));
+    // No digest: the checksum line in the notes is used.
+    let body = format!("SHA-256:\n- `Ferrite-0.1.2.dmg`: `{}`\n- `Ferrite-0.1.2.zip`: `{}`", sha.to_uppercase(), "a".repeat(64));
+    let r = parse_release(&release_json("v0.1.2", "Ferrite-0.1.2.dmg", url, None, &body), false).unwrap();
+    assert_eq!(r.dmg_sha256, sha);
+    // Refused: no checksum, a DMG for another version, plain http, file: outside tests.
+    assert!(parse_release(&release_json("v0.1.2", "Ferrite-0.1.2.dmg", url, None, "none"), false).is_err());
+    assert!(parse_release(&release_json("v0.1.2", "Ferrite-0.1.1.dmg", url, Some(&format!("sha256:{sha}")), ""), false).is_err());
+    let http = url.replace("https", "http");
+    assert!(parse_release(&release_json("v0.1.2", "Ferrite-0.1.2.dmg", &http, Some(&format!("sha256:{sha}")), ""), false).is_err());
+    let file = "file:///tmp/Ferrite-0.1.2.dmg";
+    assert!(parse_release(&release_json("v0.1.2", "Ferrite-0.1.2.dmg", file, Some(&format!("sha256:{sha}")), ""), false).is_err());
+    assert!(parse_release(&release_json("v0.1.2", "Ferrite-0.1.2.dmg", file, Some(&format!("sha256:{sha}")), ""), true).is_ok());
+    assert!(parse_release("<html>rate limited</html>", false).is_err());
+    let draft = release_json("v0.1.2", "Ferrite-0.1.2.dmg", url, Some(&format!("sha256:{sha}")), "").replace("\"draft\":false", "\"draft\":true");
+    assert!(parse_release(&draft, false).is_err());
+}
+
+#[test]
+fn install_way_depends_on_where_ferrite_is() {
+    let app = Path::new("/Applications/Ferrite.app");
+    assert_eq!(install_way(app, false, true), InstallWay::Replace);
+    assert_eq!(install_way(Path::new("/Users/me/Applications/Ferrite.app"), false, true), InstallWay::Replace);
+    assert_eq!(install_way(app, true, true), InstallWay::Homebrew);
+    assert!(matches!(install_way(app, false, false), InstallWay::OpenDmg(_)));
+    assert!(matches!(install_way(Path::new("/Users/me/Projects/Ferrite/target/Ferrite.app"), false, true), InstallWay::OpenDmg(_)));
+    assert!(matches!(install_way(Path::new("/usr/local/bin/ferrite"), false, true), InstallWay::OpenDmg(_)));
+}
+
+#[test]
+fn daily_check_and_appearance_keys() {
+    assert!(check_due(0, 1_000));
+    assert!(!check_due(1_000, 1_000 + 3600));
+    assert!(check_due(1_000, 1_000 + 24 * 3600));
+    assert!(check_due(1_000_000, 10)); // clock went back
+    for a in Appearance::ALL {
+        assert_eq!(Appearance::from_key(a.key()), a);
+    }
+    assert_eq!(Appearance::from_key("purple"), Appearance::Auto);
+}
+
+
+// ---------- Settings: new windows, shortcut, sidebar items, scan progress ----------
+
+#[test]
+fn new_windows_open_where_settings_say_falling_back_to_home() {
+    let t = TempDir::new().unwrap();
+    let home = t.path();
+    fs::create_dir(home.join("Desktop")).unwrap();
+    assert_eq!(NewWindowAt::Home.folder(home, None), home);
+    assert_eq!(NewWindowAt::Desktop.folder(home, None), home.join("Desktop"));
+    // No Documents folder: Home.
+    assert_eq!(NewWindowAt::Documents.folder(home, None), home);
+    let last = home.join("Desktop");
+    assert_eq!(NewWindowAt::Last.folder(home, Some(&last)), last);
+    assert_eq!(NewWindowAt::Last.folder(home, None), home);
+    assert_eq!(NewWindowAt::Last.folder(home, Some(&home.join("gone"))), home);
+    for w in NewWindowAt::ALL {
+        assert_eq!(NewWindowAt::from_key(w.key()), w);
+    }
+    assert_eq!(NewWindowAt::from_key("nonsense"), NewWindowAt::Home);
+}
+
+#[test]
+fn shortcut_choices_round_trip_and_default_to_option_space() {
+    assert_eq!(Hotkey::from_key("").title, "⌥Space");
+    assert_eq!(Hotkey::from_key("off").combo, None);
+    for h in Hotkey::ALL {
+        assert_eq!(Hotkey::from_key(h.key), h);
+    }
+    assert_eq!(Hotkey::from_key("option-space").combo, Some((49, 1 << 11)));
+}
+
+#[test]
+fn sidebar_items_saved_as_the_hidden_ones() {
+    let mut s = SidebarShow::default();
+    assert!(s.hidden_keys().is_empty());
+    s.set("recents", false);
+    s.set("tags", false);
+    assert_eq!(s.hidden_keys(), vec!["recents", "tags"]);
+    let back = SidebarShow::from_hidden(&["recents".into(), "tags".into(), "unknown".into()]);
+    assert_eq!(back, s);
+}
+
+#[test]
+fn hiding_sidebar_items_keeps_reordering_right() {
+    let t = TempDir::new().unwrap();
+    let home = t.path();
+    let mut m = SidebarModel::default_for(home);
+    let show = SidebarShow { recents: false, trash: false, tags: false, ..Default::default() };
+    m.set_show(show);
+    assert!(!m.favorites().contains(&SidebarItem::Recents));
+    assert!(!m.section(SidebarSection::Locations).contains(&SidebarItem::Trash));
+    assert!(!m.section_shown(SidebarSection::Tags));
+    assert!(m.section_shown(SidebarSection::Favorites));
+    // Shown: AirDrop, Applications, Desktop, Documents, Downloads, Home. Move Home (5) to the top.
+    assert!(m.move_favorite(5, 0));
+    assert_eq!(m.favorites()[0], SidebarItem::Folder(home.to_path_buf()));
+    // Recents keeps its place in the saved order, and comes back there.
+    let entries = m.favorite_entries();
+    assert!(entries.contains(&RECENTS_ENTRY.to_string()), "{entries:?}");
+    m.set_show(SidebarShow::default());
+    assert_eq!(m.favorites()[0], SidebarItem::Folder(home.to_path_buf()));
+    assert!(m.favorites().contains(&SidebarItem::Recents));
+    assert_eq!(m.section(SidebarSection::Locations).last(), Some(&SidebarItem::Trash));
+    // Removing a shown row while others are hidden removes that row.
+    m.set_show(show);
+    let before = m.favorites().to_vec();
+    m.remove_favorite(1);
+    assert_eq!(m.favorites().len(), before.len() - 1);
+    assert!(!m.favorites().contains(&before[1]));
+}
+
+#[test]
+fn hidden_cloud_drives_move_the_users_locations_up() {
+    let t = TempDir::new().unwrap();
+    let cs = t.path().join("Library/CloudStorage");
+    fs::create_dir_all(cs.join("OneDrive-Personal")).unwrap();
+    let mut m = SidebarModel::default_for(t.path());
+    m.set_clouds(cloud_drives(&cs));
+    let start = m.user_locations_start();
+    let show = SidebarShow { cloud_drives: false, ..Default::default() };
+    m.set_show(show);
+    assert_eq!(m.user_locations_start(), start - 1);
+    assert!(m.section(SidebarSection::Locations).iter().all(|i| !matches!(i, SidebarItem::Cloud { .. })));
+}
+
+#[test]
+fn scan_progress_text() {
+    let (f, text) = scan_progress(1_000, None, 30.0);
+    assert_eq!(f, None);
+    assert_eq!(text, "Indexing… 1,000 items");
+    let (f, text) = scan_progress(2_500_000, Some(10_000_000), 5.0);
+    assert_eq!(f, Some(0.25));
+    assert_eq!(text, "Indexing your disk: 25% scanned, about 7.5 million items left");
+    // A time estimate once it has run a while: 2.5M in 60 s, 7.5M left → 3 min.
+    let (_, text) = scan_progress(2_500_000, Some(10_000_000), 60.0);
+    assert!(text.ends_with("(about 3 min left)"), "{text}");
+    // Past the estimate: stays at 99% with nothing "left".
+    let (f, text) = scan_progress(12_000_000, Some(10_000_000), 60.0);
+    assert_eq!(f, Some(0.99));
+    assert_eq!(text, "Indexing your disk: 99% scanned");
+    let (_, text) = scan_progress(10_000, Some(260_000), 1.0);
+    assert!(text.contains("about 250,000 items left"), "{text}");
 }

@@ -680,6 +680,7 @@ impl SidebarController {
         if let Some(json) = defaults.stringForKey(&ns(SAVED_SEARCHES_KEY)) {
             model.set_saved_searches(crate::model::saved_searches_from_json(&json.to_string()));
         }
+        model.set_show(super::prefs::load_sidebar_show());
         let ivars = SidebarIvars {
             model: RefCell::new(model),
             groups: RefCell::new(Vec::new()),
@@ -791,7 +792,7 @@ impl SidebarController {
         let groups: Vec<Group> = model
             .sections()
             .iter()
-            .filter(|(_, items)| !items.is_empty())
+            .filter(|(s, items)| !items.is_empty() && model.section_shown(*s))
             .map(|(s, items)| Group {
                 key: ns(&format!("group:{s:?}")),
                 section: *s,
@@ -823,6 +824,15 @@ impl SidebarController {
                 self.select_item_quietly(&ov, &want);
             }
             self.ivars().suppress_select.set(false);
+        }
+    }
+
+    /// Settings › Sidebar changed which items show.
+    pub fn apply_show(&self) {
+        let show = super::prefs::load_sidebar_show();
+        if self.ivars().model.borrow().show() != show {
+            self.ivars().model.borrow_mut().set_show(show);
+            self.rebuild();
         }
     }
 
@@ -943,6 +953,11 @@ impl SidebarController {
             self.rebuild();
         }
         changed
+    }
+
+    /// The section headings shown, in order (background checks).
+    pub fn test_sections(&self) -> Vec<String> {
+        self.ivars().groups.borrow().iter().map(|g| section_title(g.section).to_string()).collect()
     }
 
     /// The titles of a section's rows, in order, as drawn (background checks).

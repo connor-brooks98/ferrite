@@ -31,12 +31,14 @@ define_class!(
             if let Some(d) = super::disk_tools::stand_in_trash() {
                 fs_core::use_stand_in_trash(&d);
             }
+            super::prefs::apply_appearance(self.mtm());
             self.new_window(None);
             super::index_service::start();
             self.observe_volumes();
             super::testdriver::start_if_requested(self);
             super::index_service::maybe_prompt_full_disk_access(self.mtm());
             super::quick_panel::install(self.mtm());
+            super::updater::check_if_due();
             // FERRITE_BACKGROUND=1 (used for automated checks) never steals focus.
             if !super::util::background_mode() {
                 let app = NSApplication::sharedApplication(self.mtm());
@@ -57,7 +59,7 @@ define_class!(
             self.terminate_reply()
         }
 
-        /// Clicking the Dock icon with no windows open opens one at Home.
+        /// Clicking the Dock icon with no windows open opens one (where Settings says).
         #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
         fn should_handle_reopen(&self, _app: &NSApplication, has_visible: bool) -> bool {
             if !has_visible {
@@ -85,9 +87,8 @@ define_class!(
 
         #[unsafe(method(newWindow:))]
         fn new_window_action(&self, _sender: Option<&AnyObject>) {
-            // New windows open where the frontmost one is, like Finder's ⌘N.
-            let at = self.key_window_controller().map(|c| c.location());
-            self.new_window(at);
+            // Where Settings › General says new windows open.
+            self.new_window(None);
         }
 
         /// View ▸ Double-Click Opens in Ferrite Viewer: an app-wide setting, so it works with
@@ -95,6 +96,18 @@ define_class!(
         #[unsafe(method(toggleDoubleClickViewer:))]
         fn toggle_double_click_viewer(&self, _sender: Option<&AnyObject>) {
             super::prefs::save_double_click_viewer(!super::prefs::load_double_click_viewer());
+        }
+
+        #[unsafe(method(showSettings:))]
+        fn show_settings(&self, _sender: Option<&AnyObject>) {
+            super::settings::show(self.mtm());
+        }
+
+        /// Ferrite ▸ Check for Updates…: Settings › Updates, checking now.
+        #[unsafe(method(checkForUpdates:))]
+        fn check_for_updates(&self, _sender: Option<&AnyObject>) {
+            super::settings::show_updates(self.mtm());
+            super::updater::check(false);
         }
 
         #[unsafe(method(validateMenuItem:))]
@@ -152,7 +165,11 @@ impl FerriteAppDelegate {
 
     pub fn new_window(&self, at: Option<PathBuf>) -> Retained<BrowserWindowController> {
         let first = self.ivars().windows.borrow().is_empty();
-        let c = BrowserWindowController::new(self.mtm(), at.unwrap_or_else(home), first);
+        let at = at.unwrap_or_else(|| {
+            let last = super::prefs::load_last_folder();
+            super::prefs::load_new_window_at().folder(&home(), last.as_deref())
+        });
+        let c = BrowserWindowController::new(self.mtm(), at, first);
         self.ivars().windows.borrow_mut().push(c.clone());
         c.show();
         c

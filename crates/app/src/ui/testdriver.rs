@@ -252,6 +252,12 @@ fn schedule(cmds: VecDeque<String>, ms: u64) {
                     250
                 }
                 Some(c) if c == "toolwait" => 0,
+                // Hold until the updater finished checking or installing.
+                Some(c) if c == "updatewait" && super::updater::busy() => {
+                    cmds.push_front(c);
+                    250
+                }
+                Some(c) if c == "updatewait" => 0,
                 // Hold until the front tool shows its first rows (or stops scanning).
                 Some(c)
                     if c == "toolwaitrows"
@@ -449,6 +455,42 @@ fn run(cmd: &str, mtm: MainThreadMarker) -> u64 {
         ("removechip", Some(w)) => w.test_remove_chip(arg.parse().unwrap_or(0)),
         ("openrow", Some(w)) => w.test_open_result(arg),
         ("sidebar", Some(w)) => w.test_sidebar(arg),
+        // settings [updates]: open Settings (on the Updates tab). settingsset <what> <value>:
+        // click a control (appearance auto|light|dark, doubleclick on|off, autocheck on|off,
+        // checknow, install). settingsstate <label>: Settings as drawn.
+        ("settings", _) => {
+            if arg == "updates" {
+                super::settings::show_updates(mtm);
+            } else {
+                super::settings::show(mtm);
+            }
+        }
+        ("settingsset", _) => {
+            let (what, value) = arg.split_once(' ').unwrap_or((arg, ""));
+            super::settings::test_set(what, value);
+        }
+        // fakescan <entries> <estimate|none> <seconds ago>: show a first scan in progress.
+        ("fakescan", _) => {
+            let a: Vec<&str> = arg.split_whitespace().collect();
+            let n = |i: usize| a.get(i).and_then(|x| x.parse::<u64>().ok());
+            super::index_service::test_fake_scan(n(0).unwrap_or(0), n(1), n(2).unwrap_or(0));
+        }
+        ("endfakescan", _) => super::index_service::test_end_fake_scan(),
+        // statusbar <label>: the front window's bottom bar text and progress bar.
+        ("statusbar", Some(w)) => {
+            let (text, progress) = w.test_status_bar();
+            let extra = format!(
+                "\"bar_text\":{},\"progress\":{}",
+                json_str(&text),
+                progress.map_or("null".to_string(), |p| format!("{p:.4}"))
+            );
+            dump_extra(&format!("statusbar {arg}"), &extra, &delegate);
+        }
+        ("settingsstate", _) => dump_extra(
+            &format!("settings {arg}"),
+            &super::settings::test_report(),
+            &delegate,
+        ),
         // sidebardrag <from section> <index> <to section> <gap>: drag a row between rows.
         // sidebaradd <section> <gap> <folder>: drop a folder between rows.
         // sidebarremove <section> <index>: Remove from Sidebar.
@@ -477,12 +519,17 @@ fn run(cmd: &str, mtm: MainThreadMarker) -> u64 {
         }
         // sidebarrows <label>: the Favorites and Locations rows, as drawn.
         ("sidebarrows", Some(w)) => {
-            let (f, l) = w
+            let (f, l, g) = w
                 .test_sidebar_controller()
-                .map(|sb| (sb.test_titles("favorites"), sb.test_titles("locations")))
+                .map(|sb| (sb.test_titles("favorites"), sb.test_titles("locations"), sb.test_sections()))
                 .unwrap_or_default();
             let list = |v: &[String]| v.iter().map(|x| json_str(x)).collect::<Vec<_>>().join(",");
-            let extra = format!("\"favorites\":[{}],\"locations\":[{}]", list(&f), list(&l));
+            let extra = format!(
+                "\"favorites\":[{}],\"locations\":[{}],\"sections\":[{}]",
+                list(&f),
+                list(&l),
+                list(&g)
+            );
             dump_extra(&format!("rows {arg}"), &extra, &delegate);
         }
         ("savesearch", Some(w)) => w.test_save_search(),
@@ -968,7 +1015,7 @@ fn expand(s: &str) -> PathBuf {
     }
 }
 
-fn json_str(s: &str) -> String {
+pub(super) fn json_str(s: &str) -> String {
     let mut o = String::from("\"");
     for c in s.chars() {
         match c {

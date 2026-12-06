@@ -1,6 +1,7 @@
 use fs_core::Tag;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use super::settings::SidebarShow;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SidebarSection {
@@ -135,6 +136,9 @@ pub struct SidebarModel {
     clouds: Vec<SidebarItem>,
     /// Folders the user added to Locations, after the volumes and cloud drives.
     locations: Vec<PathBuf>,
+    /// Every favorite in order, shown or not (the Favorites section holds the shown ones).
+    favs: Vec<SidebarItem>,
+    show: SidebarShow,
 }
 
 impl SidebarModel {
@@ -148,7 +152,7 @@ impl SidebarModel {
             SidebarItem::Folder(home.join("Downloads")),
             SidebarItem::Folder(home.to_path_buf()),
         ];
-        let mut sections = vec![(SidebarSection::Favorites, favorites)];
+        let mut sections = vec![(SidebarSection::Favorites, favorites.clone())];
         let icloud = home.join("Library/Mobile Documents/com~apple~CloudDocs");
         if icloud.is_dir() {
             sections.push((
@@ -172,9 +176,62 @@ impl SidebarModel {
             volumes: Vec::new(),
             clouds: cloud_drives(&home.join("Library/CloudStorage")),
             locations: Vec::new(),
+            favs: favorites,
+            show: SidebarShow::default(),
         };
         m.compose_locations();
         m
+    }
+
+    /// Show or hide the optional items (Settings › Sidebar).
+    pub fn set_show(&mut self, show: SidebarShow) {
+        self.show = show;
+        self.compose_favorites();
+        self.compose_locations();
+    }
+
+    pub fn show(&self) -> SidebarShow {
+        self.show
+    }
+
+    /// Whether a section is drawn at all (empty ones never are).
+    pub fn section_shown(&self, s: SidebarSection) -> bool {
+        match s {
+            SidebarSection::ICloud => self.show.icloud,
+            SidebarSection::SavedSearches => self.show.saved_searches,
+            SidebarSection::Tools => self.show.tools,
+            SidebarSection::Tags => self.show.tags,
+            _ => true,
+        }
+    }
+
+    fn fav_shown(&self, i: &SidebarItem) -> bool {
+        match i {
+            SidebarItem::AirDrop => self.show.airdrop,
+            SidebarItem::Recents => self.show.recents,
+            _ => true,
+        }
+    }
+
+    fn compose_favorites(&mut self) {
+        let shown: Vec<SidebarItem> = self.favs.iter().filter(|i| self.fav_shown(i)).cloned().collect();
+        *self.section_mut(SidebarSection::Favorites) = shown;
+    }
+
+    /// The position in the full list of the shown row `i`.
+    fn fav_index(&self, i: usize) -> Option<usize> {
+        let item = self.favorites().get(i)?;
+        self.favs.iter().position(|x| x == item)
+    }
+
+    /// The full list's gap for the shown gap `g` (just before the shown row `g`, or the end).
+    /// None past the end.
+    fn fav_gap(&self, g: usize) -> Option<usize> {
+        match g.cmp(&self.favorites().len()) {
+            std::cmp::Ordering::Less => self.fav_index(g),
+            std::cmp::Ordering::Equal => Some(self.favs.len()),
+            std::cmp::Ordering::Greater => None,
+        }
     }
 
     pub fn sections(&self) -> &[(SidebarSection, Vec<SidebarItem>)] {
@@ -203,13 +260,13 @@ impl SidebarModel {
 
     /// Replace the user's favorite folders (AirDrop and Recents stay first).
     pub fn set_favorite_folders(&mut self, folders: Vec<PathBuf>) {
-        let favs = self.section_mut(SidebarSection::Favorites);
-        favs.retain(|i| !matches!(i, SidebarItem::Folder(_)));
-        favs.extend(folders.into_iter().map(SidebarItem::Folder));
+        self.favs.retain(|i| !matches!(i, SidebarItem::Folder(_)));
+        self.favs.extend(folders.into_iter().map(SidebarItem::Folder));
+        self.compose_favorites();
     }
 
     pub fn favorite_folders(&self) -> Vec<PathBuf> {
-        self.favorites()
+        self.favs
             .iter()
             .filter_map(|i| {
                 if let SidebarItem::Folder(p) = i {
@@ -223,7 +280,7 @@ impl SidebarModel {
 
     /// Favorites in order, as saved: folder paths plus `AIRDROP_ENTRY` / `RECENTS_ENTRY`.
     pub fn favorite_entries(&self) -> Vec<String> {
-        self.favorites()
+        self.favs
             .iter()
             .filter_map(|i| match i {
                 SidebarItem::AirDrop => Some(AIRDROP_ENTRY.to_string()),
@@ -255,31 +312,36 @@ impl SidebarModel {
         if !favs.contains(&SidebarItem::AirDrop) {
             favs.insert(0, SidebarItem::AirDrop);
         }
-        *self.section_mut(SidebarSection::Favorites) = favs;
+        self.favs = favs;
+        self.compose_favorites();
     }
 
     /// Insert a folder at `index` (clamped). Already-present folders are not duplicated.
+    /// Indexes and gaps here count the rows shown.
     pub fn add_favorite(&mut self, path: PathBuf, index: usize) -> bool {
-        let favs = self.section_mut(SidebarSection::Favorites);
         let item = SidebarItem::Folder(path);
-        if favs.contains(&item) {
+        if self.favs.contains(&item) {
             return false;
         }
-        let i = index.min(favs.len());
-        favs.insert(i, item);
+        let i = self.fav_gap(index.min(self.favorites().len())).unwrap_or(self.favs.len());
+        self.favs.insert(i, item);
+        self.compose_favorites();
         true
     }
 
     pub fn remove_favorite(&mut self, index: usize) {
-        let favs = self.section_mut(SidebarSection::Favorites);
-        if index < favs.len() {
-            favs.remove(index);
+        if let Some(i) = self.fav_index(index) {
+            self.favs.remove(i);
+            self.compose_favorites();
         }
     }
 
     /// Move a Favorites row into the gap `to` (counted before the move). False if nothing moved.
     pub fn move_favorite(&mut self, from: usize, to: usize) -> bool {
-        move_to_gap(self.section_mut(SidebarSection::Favorites), from, to)
+        let (Some(f), Some(t)) = (self.fav_index(from), self.fav_gap(to)) else { return false };
+        let moved = move_to_gap(&mut self.favs, f, t);
+        self.compose_favorites();
+        moved
     }
 
     /// The mounted volumes (Locations: volumes, cloud drives, the user's folders, Trash).
@@ -310,7 +372,11 @@ impl SidebarModel {
 
     /// Where the user's own rows start within Locations (after volumes and cloud drives).
     pub fn user_locations_start(&self) -> usize {
-        self.volumes.len() + self.clouds.len()
+        self.volumes.len() + self.shown_clouds().len()
+    }
+
+    fn shown_clouds(&self) -> &[SidebarItem] {
+        if self.show.cloud_drives { &self.clouds } else { &[] }
     }
 
     /// Add a folder to Locations at `at` among the user's rows (clamped). Folders Locations
@@ -345,9 +411,11 @@ impl SidebarModel {
 
     fn compose_locations(&mut self) {
         let mut v = self.volumes.clone();
-        v.extend(self.clouds.iter().cloned());
+        v.extend(self.shown_clouds().iter().cloned());
         v.extend(self.locations.iter().cloned().map(SidebarItem::Folder));
-        v.push(SidebarItem::Trash);
+        if self.show.trash {
+            v.push(SidebarItem::Trash);
+        }
         *self.section_mut(SidebarSection::Locations) = v;
     }
 

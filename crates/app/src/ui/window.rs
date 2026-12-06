@@ -1229,14 +1229,31 @@ impl BrowserWindowController {
         if let Some(bar) = self.ivars().pathbar.get() {
             let selected = self.selection().len();
             bar.set_status(self.ivars().shown_count.get(), selected, &self.location());
-            let indexing = super::index_service::status_text();
+            let (fraction, indexing) = super::index_service::progress();
             if !indexing.is_empty() {
                 bar.append_status(&indexing);
             }
+            bar.set_progress(fraction);
+        }
+    }
+
+    /// Settings changed what the sidebar shows, or the shown folders' defaults.
+    pub fn apply_settings(&self) {
+        if let Some(sb) = self.ivars().sidebar.get() {
+            sb.apply_show();
         }
     }
 
     // ----- hooks for the background test driver -----
+
+    /// The bottom bar's text and progress bar value (None while hidden).
+    pub fn test_status_bar(&self) -> (String, Option<f64>) {
+        self.ivars()
+            .pathbar
+            .get()
+            .map(|b| (b.status_text(), b.progress_value()))
+            .unwrap_or_default()
+    }
 
     pub fn test_set_search(&self, text: &str) {
         self.set_filter(text.to_string());
@@ -1423,6 +1440,7 @@ impl BrowserWindowController {
         }
         self.load_prefs();
         let loc = self.location();
+        prefs::save_last_folder(&loc);
         let w = self.window();
         w.setTitle(&ns(&display_name(&loc)));
         w.setRepresentedURL(Some(&file_url(&loc)));
@@ -2438,6 +2456,7 @@ pub fn refresh_all_status() {
     if ready {
         super::tool_window::index_ready();
     }
+    super::settings::refresh_search();
 }
 
 /// Folder sizes from the index, filled in once per listing (not on every keystroke).
@@ -2530,6 +2549,7 @@ impl BrowserWindowController {
         q.include_system = s.include_system;
         q.show_hidden = self.ivars().state.borrow().show_hidden;
         q.scope = s.folder_scope.then(|| s.folder.clone());
+        q.excluded = prefs::load_search_exclusions();
         Some(q)
     }
 

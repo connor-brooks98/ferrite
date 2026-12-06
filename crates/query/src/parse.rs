@@ -41,6 +41,9 @@ pub struct Query {
     pub scope: Option<PathBuf>,
     /// The user's home folder (for ~/Library exclusions and "in downloads").
     pub home: PathBuf,
+    /// Folders the user left out of search (Settings). A search scoped inside one still looks
+    /// there.
+    pub excluded: Vec<PathBuf>,
 }
 
 impl Query {

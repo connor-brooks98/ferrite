@@ -72,6 +72,7 @@ pub fn run() {
         NSApplicationActivationPolicy::Regular
     });
     app.setMainMenu(Some(&build_menu(mtm)));
+    super::prefs::apply_appearance(mtm);
     let delegate = ViewerAppDelegate::new(mtm);
     app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
     std::thread::Builder::new()
@@ -123,6 +124,14 @@ impl ViewerAppDelegate {
 
 fn read_stdin() {
     for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+        // Ferrite's Settings changed Light / Dark / Automatic (already saved in defaults).
+        if let Some(key) = line.strip_prefix("appearance ") {
+            let which = crate::model::Appearance::from_key(key.trim());
+            DispatchQueue::main().exec_async(move || {
+                super::prefs::set_app_appearance(MainThreadMarker::new().expect("main thread"), which)
+            });
+            continue;
+        }
         if let Some((path, sort, asc)) = parse_open(&line) {
             // In a pool of its own: opens from Ferrite reach the viewer without any event, and
             // main-queue blocks run outside AppKit's per-event autorelease pool.

@@ -313,6 +313,12 @@ fn run<C: Columns>(
             }
         }
     }
+    let user_excluded = user_exclusions(q);
+    for p in &user_excluded {
+        if let Some(id) = lookup(base, p) {
+            excluded_roots.insert(id);
+        }
+    }
     let mut ranges = Vec::new();
     let mut range_roots = HashSet::new();
     let mut prefixes = Vec::new();
@@ -366,7 +372,8 @@ fn run<C: Columns>(
         let in_scope = prefixes
             .iter()
             .all(|p| e.path.starts_with(p) && &e.path != p);
-        if !in_scope || overlay_excluded(e, q, base.root()) {
+        let left_out = user_excluded.iter().any(|p| e.path.starts_with(p));
+        if !in_scope || left_out || overlay_excluded(e, q, base.root()) {
             continue;
         }
         let v = View {
@@ -434,6 +441,24 @@ fn base_row(c: &impl Columns, id: EntryId) -> OvEntry {
         ctime: c.ctime(id),
         added: c.added(id),
     }
+}
+
+/// The user's left-out folders that apply to this query: not one the search is scoped inside
+/// (searching within a left-out folder still finds its files).
+fn user_exclusions(q: &Query) -> Vec<PathBuf> {
+    let scopes: Vec<&PathBuf> = q
+        .scope
+        .iter()
+        .chain(q.chips.iter().filter_map(|c| match c {
+            Chip::Within(p) => Some(p),
+            _ => None,
+        }))
+        .collect();
+    q.excluded
+        .iter()
+        .filter(|x| !scopes.iter().any(|s| s.starts_with(x)))
+        .cloned()
+        .collect()
 }
 
 fn overlay_excluded(e: &OvEntry, q: &Query, root: &Path) -> bool {

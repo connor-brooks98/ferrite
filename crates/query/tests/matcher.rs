@@ -314,3 +314,21 @@ fn overlay_entries_inside_a_package() {
     all.sort();
     assert_eq!(all, ["needle-inside.plist", "needle-outside.txt"]);
 }
+
+#[test]
+fn left_out_folders_are_skipped_unless_searching_inside_them() {
+    let idx = sample();
+    let mut query = q(&["report"]);
+    query.excluded = vec![PathBuf::from("/Users/me/Documents/reports")];
+    let n = names(&run(&idx, &query));
+    assert!(!n.contains(&"old-report.txt".to_string()), "{n:?}");
+    assert!(n.contains(&"report.pdf".to_string()), "other folders still searched: {n:?}");
+    // Searching inside the left-out folder (or the folder itself as scope) still finds it.
+    query.scope = Some(PathBuf::from("/Users/me/Documents/reports"));
+    assert_eq!(names(&run(&idx, &query)), vec!["old-report.txt"]);
+    // Leaving out a whole parent hides everything under it.
+    let mut parent = q(&["report"]);
+    parent.excluded = vec![PathBuf::from("/Users/me/Documents")];
+    let n = names(&run(&idx, &parent));
+    assert!(n.iter().all(|x| !x.contains("report.pdf") && x != "old-report.txt"), "{n:?}");
+}

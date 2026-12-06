@@ -5,7 +5,9 @@ mod ids;
 mod lru;
 mod pane;
 mod prefs;
+mod settings;
 mod sidebar;
+mod update;
 
 pub use browser::{BrowserState, ViewMode, nearest_existing_ancestor};
 pub use ids::IdMap;
@@ -17,3 +19,5 @@ pub use sidebar::{
     SidebarSection, ToolKind, cloud_drives, cloud_titles, saved_searches_from_json,
     saved_searches_to_json,
 };
+pub use settings::{Hotkey, NewWindowAt, SidebarShow, group as settings_group, scan_progress};
+pub use update::{Appearance, InstallWay, Release, Version, check_due, install_way, parse_release};

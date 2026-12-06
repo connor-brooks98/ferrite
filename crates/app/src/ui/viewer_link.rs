@@ -160,6 +160,18 @@ pub fn open_in_viewer(path: &Path, sort: SortKey, ascending: bool) {
     send(encode_open(path, sort, ascending));
 }
 
+/// Tell a running viewer to switch appearance ("auto", "light", "dark"). Starts no viewer: a
+/// new one reads the setting itself. Not an `open` line, so no `ok` is awaited.
+pub fn send_appearance(key: &str) {
+    let mut guard = LINK.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(link) = guard.as_mut() {
+        let _ = link
+            .stdin
+            .write_all(format!("appearance {key}\n").as_bytes())
+            .and_then(|_| link.stdin.flush());
+    }
+}
+
 fn send(line: String) {
     let mut guard = LINK.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(link) = guard.as_mut() {

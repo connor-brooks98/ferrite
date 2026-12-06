@@ -33,6 +33,12 @@ The same Latin root names Ferrite's mascot, the ferruginous pygmy-owl, a small r
 - Drag sidebar Favorites into any order. Locations lists cloud drives (Google Drive, OneDrive, Dropbox, Box) automatically, and takes any folder you drop on it, iCloud Drive included.
 - Tags (colors and a Tags submenu), Get Info with editing, Compress, Quick Look, Share and Services.
 
+### Settings and updates
+- Settings (⌘,), General: Light, Dark or Automatic appearance; where new windows open (Home, Desktop, Documents or the last folder); the view folders open in; hidden files and the preview pane in new windows; whether double-click opens files in Ferrite Viewer; Full Disk Access status.
+- Sidebar: show or hide Recents, AirDrop, iCloud Drive, cloud drives, Trash, Saved Searches, Tools and Tags.
+- Search: change or turn off the quick-search shortcut, see the index's size, rebuild it, and leave folders out of search results.
+- Updates from GitHub Releases: check now or once a day, then Install and Relaunch. An update is installed only if its checksum matches, it is signed by Ferrite's Developer ID and notarized by Apple, and it is the version promised. The old version goes to the Trash. Homebrew installs are pointed at `brew upgrade`.
+
 ### File operations
 - Copy, move, rename, new folder and Move to Trash, with undo.
 - Long operations run in the background, with a conflict prompt rather than silent overwrite.
@@ -41,7 +47,8 @@ The same Latin root names Ferrite's mascot, the ferruginous pygmy-owl, a small r
 - Whole-disk search by name and type, backed by Ferrite's own index. A background helper process (`ferrite-indexer`) builds it.
 - The index stays current through FSEvents, and resumes after relaunch without a full rescan.
 - Plain-English queries become editable chips, such as `pdfs over 5 mb`.
-- Saved searches, and a global quick-search panel on ⌥Space.
+- Saved searches, and a global quick-search panel on ⌥Space (changeable in Settings).
+- The first scan shows its progress in the status bar: how much of the disk is scanned, about how many items are left, and about how long.
 
 ### Disk tools
 - **Large Files**, with a ring map you can click through.
