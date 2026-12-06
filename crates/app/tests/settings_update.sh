@@ -9,7 +9,7 @@
 # Needs a release bundle (scripts/bundle.sh, or FERRITE_APP=…), a release DMG, and python3.
 set -uo pipefail
 cd "${0:A:h}/../../.."
-APP=${FERRITE_APP:-target/release/bundle/osx/Ferrite.app/Contents/MacOS/Ferrite}
+APP=${FERRITE_APP:-target/app.noindex/Ferrite.app/Contents/MacOS/Ferrite}
 DMG_SRC=${FERRITE_TEST_DMG:-$(ls -t target/dist.noindex/Ferrite-*.dmg 2>/dev/null | head -1)}
 [[ -f "$DMG_SRC" ]] || { echo "No release DMG (run scripts/release.sh, or set FERRITE_TEST_DMG)."; exit 1; }
 NEW=${${DMG_SRC:t}#Ferrite-}; NEW=${NEW%.dmg}

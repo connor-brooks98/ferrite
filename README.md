@@ -88,7 +88,7 @@ scripts/bundle.sh              # release build for this Mac's architecture
 scripts/bundle.sh --universal  # arm64 + x86_64 in one binary
 ```
 
-The app lands at `target/release/bundle/osx/Ferrite.app`. Grant it Full Disk Access in System Settings to index the whole disk. Without it, Ferrite indexes only the areas it can read.
+The app lands at `target/app.noindex/Ferrite.app`. Grant it Full Disk Access in System Settings to index the whole disk. Without it, Ferrite indexes only the areas it can read.
 
 ### Signed release builds
 

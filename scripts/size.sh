@@ -9,7 +9,7 @@ export PATH="/opt/homebrew/opt/rustup/bin:$HOME/.cargo/bin:$PATH"
 
 BASELINE_KB=4696
 BUDGET_KB="${FERRITE_SIZE_BUDGET_KB:-$((BASELINE_KB + 4608))}"
-APP=target/release/bundle/osx/Ferrite.app
+APP=target/app.noindex/Ferrite.app
 
 [[ -n "${FERRITE_SIZE_NOBUILD:-}" ]] || scripts/bundle.sh >/dev/null
 

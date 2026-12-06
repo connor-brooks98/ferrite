@@ -30,7 +30,7 @@
 #   SNAP_ROUNDS SNAP_DIR: see below
 set -uo pipefail
 cd "${0:A:h}/.."
-APP=${FERRITE_APP:-target/release/bundle/osx/Ferrite.app/Contents/MacOS/Ferrite}
+APP=${FERRITE_APP:-target/app.noindex/Ferrite.app/Contents/MacOS/Ferrite}
 ROUNDS=${ROUNDS:-4}
 GROWTH_ROUNDS=${GROWTH_ROUNDS:-15}
 WARMUP=${WARMUP:-3}

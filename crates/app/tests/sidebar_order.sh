@@ -7,7 +7,7 @@
 # Needs a release bundle (scripts/bundle.sh, or FERRITE_APP=…) and python3.
 set -uo pipefail
 cd "${0:A:h}/../../.."
-APP=${FERRITE_APP:-target/release/bundle/osx/Ferrite.app/Contents/MacOS/Ferrite}
+APP=${FERRITE_APP:-target/app.noindex/Ferrite.app/Contents/MacOS/Ferrite}
 WORK=$(realpath "$(mktemp -d -t ferrite-sidebar)")
 SUITE=com.ferrite.test.sidebar.$$
 CLOUD=$WORK/CloudStorage

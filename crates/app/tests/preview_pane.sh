@@ -6,7 +6,7 @@
 # Needs a release bundle (scripts/bundle.sh) and python3.
 set -uo pipefail
 cd "${0:A:h}/../../.."
-APP=${FERRITE_APP:-target/release/bundle/osx/Ferrite.app/Contents/MacOS/Ferrite}
+APP=${FERRITE_APP:-target/app.noindex/Ferrite.app/Contents/MacOS/Ferrite}
 WORK=$(mktemp -d -t ferrite-pane)
 trap 'rm -rf "$WORK"' EXIT
 D=$WORK/files

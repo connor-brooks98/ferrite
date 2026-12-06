@@ -26,7 +26,7 @@
 set -uo pipefail
 cd "${0:A:h}/.."
 zmodload zsh/datetime
-APP=${FERRITE_APP:-target/release/bundle/osx/Ferrite.app/Contents/MacOS/Ferrite}
+APP=${FERRITE_APP:-target/app.noindex/Ferrite.app/Contents/MacOS/Ferrite}
 IDXDIR="$HOME/Library/Application Support/Ferrite"
 IDX_RO=("FERRITE_INDEX_DIR=$IDXDIR" FERRITE_INDEX_READONLY=1)
 # The index run_ferrite launches with (section 5 swaps in its own empty one).

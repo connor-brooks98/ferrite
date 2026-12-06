@@ -3,14 +3,19 @@
 # Full Disk Access and Keychain grants survive rebuilds.
 #   scripts/bundle.sh             release build for this Mac's architecture
 #   scripts/bundle.sh --universal arm64 + x86_64 in one binary
+# The app lands in target/app.noindex/ (".noindex" keeps Spotlight and Launchpad from listing this
+# development copy next to the released Ferrite in /Applications).
 set -euo pipefail
 cd "${0:A:h}/.."
 export PATH="/opt/homebrew/opt/rustup/bin:$HOME/.cargo/bin:$PATH"
 
-APP=target/release/bundle/osx/Ferrite.app
+BUILT=target/release/bundle/osx/Ferrite.app   # where cargo-bundle writes it
+APP=target/app.noindex/Ferrite.app
 IDENTITY="${FERRITE_SIGN_IDENTITY:-Apple Development}"
 
 (cd crates/app && cargo bundle --release --bin Ferrite --format osx >/dev/null 2>&1)
+rm -rf "$APP"; mkdir -p "${APP:h}"
+mv "$BUILT" "$APP"
 
 if [[ "${1:-}" == "--universal" ]]; then
   cargo build --release -p app --bin Ferrite --target aarch64-apple-darwin

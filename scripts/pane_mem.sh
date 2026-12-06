@@ -9,7 +9,7 @@
 #   FX_DIR=dir                     → reuse fixtures made earlier by make_fixtures
 set -uo pipefail
 cd "${0:A:h}/.."
-APP=${FERRITE_APP:-target/release/bundle/osx/Ferrite.app/Contents/MacOS/Ferrite}
+APP=${FERRITE_APP:-target/app.noindex/Ferrite.app/Contents/MacOS/Ferrite}
 ROUNDS=${ROUNDS:-6}
 SETTLE_MS=${SETTLE_MS:-3000}
 WORK=$(mktemp -d -t ferrite-panemem)

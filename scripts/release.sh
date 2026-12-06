@@ -63,7 +63,7 @@ echo "== Ferrite $VERSION, signing as: ${IDENTITY%% \(*}"
 rm -rf "$OUT"; mkdir -p "$OUT"
 if [[ -z "$SRC_APP" ]]; then
   scripts/bundle.sh --universal >/dev/null
-  SRC_APP=target/release/bundle/osx/Ferrite.app
+  SRC_APP=target/app.noindex/Ferrite.app
 fi
 ditto "$SRC_APP" "$APP"
 echo "   architectures: $(lipo -archs "$APP/Contents/MacOS/Ferrite")"
