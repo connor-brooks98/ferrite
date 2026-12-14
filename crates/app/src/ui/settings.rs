@@ -187,6 +187,11 @@ define_class!(
             open_fda_settings();
         }
 
+        #[unsafe(method(openSpotlightSettings:))]
+        fn open_spotlight(&self, _s: Option<&AnyObject>) {
+            open_spotlight_settings();
+        }
+
         #[unsafe(method(autoCheckChanged:))]
         fn auto_check_changed(&self, sender: &NSButton) {
             super::prefs::save_auto_update_check(sender.state() == NSControlStateValueOn);
@@ -280,6 +285,25 @@ pub fn open_fda_settings() {
         "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles",
     )) {
         objc2_app_kit::NSWorkspace::sharedWorkspace().openURL(&url);
+    }
+}
+
+/// System Settings › Spotlight, where Search Privacy lists the folders Spotlight skips. macOS has
+/// no public way to edit that list, so Ferrite can only take you there.
+pub fn open_spotlight_settings() {
+    if background_mode() {
+        return;
+    }
+    let ws = objc2_app_kit::NSWorkspace::sharedWorkspace();
+    for u in [
+        "x-apple.systempreferences:com.apple.Spotlight-Settings.extension",
+        "x-apple.systempreferences:com.apple.preference.spotlight",
+    ] {
+        if let Some(url) = objc2_foundation::NSURL::URLWithString(&ns(u))
+            && ws.openURL(&url)
+        {
+            return;
+        }
     }
 }
 
@@ -517,6 +541,12 @@ impl SettingsController {
         let remove = button(mtm, "Remove", target, sel!(removeExclusion:));
         let excl_buttons = stack(mtm, &[&add, &remove], false, 8.0);
         let excl_note = note(mtm, "Searching inside one of these folders still finds what's in it.");
+        let spot_title = heading(mtm, "Spotlight");
+        let spot_button = button(mtm, "Open Spotlight Settings…", target, sel!(openSpotlightSettings:));
+        let spot_note = note(
+            mtm,
+            "A folder that changes constantly (code, builds, agents) can keep Spotlight busy and slow your Mac. Choose Search Privacy…, click +, and pick the folder to stop Spotlight indexing it; remove it there to turn indexing back on. Ferrite's own search is not affected.",
+        );
         let search = page(
             mtm,
             "Search",
@@ -531,6 +561,9 @@ impl SettingsController {
                 &table_scroll,
                 &excl_buttons,
                 &excl_note,
+                &spot_title,
+                &spot_button,
+                &spot_note,
             ],
         );
 
