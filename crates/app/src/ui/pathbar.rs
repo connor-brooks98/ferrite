@@ -146,6 +146,15 @@ impl PathBar {
     }
 }
 
+/// Free bytes on the volume holding `p` from statvfs: instant, but without purgeable space.
+fn plain_available(p: &Path) -> Option<u64> {
+    let c = std::ffi::CString::new(p.as_os_str().as_encoded_bytes()).ok()?;
+    // SAFETY: statvfs fills the zeroed struct for a valid NUL-terminated path.
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    (unsafe { libc::statvfs(c.as_ptr(), &mut st) } == 0)
+        .then(|| st.f_bavail as u64 * st.f_frsize as u64)
+}
+
 /// Space available for important usage on the volume holding `p` (purgeable space counts as
 /// available, as in Finder and System Settings). It can ask the cache-delete daemon, which takes
 /// tens of milliseconds, so the disk tools call it off the main thread.
@@ -163,8 +172,46 @@ pub(super) fn important_available(p: &Path) -> Option<u64> {
     u64::try_from(out?.downcast::<NSNumber>().ok()?.longLongValue()).ok()
 }
 
+/// What the bottom bar shows, without ever waiting on the cache-delete daemon: that call can
+/// take seconds while the disk is busy (the first scan, a big copy) and the bar redraws on every
+/// index update, which froze the whole window. The first answer for a volume is the plain
+/// free-space figure; the real one is fetched on a background thread, kept for
+/// `FREE_SPACE_TTL`, and the bar is redrawn when it arrives.
 fn free_space(p: &Path) -> Option<String> {
-    let n = important_available(p)?;
+    use std::os::unix::fs::MetadataExt;
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    const FREE_SPACE_TTL: Duration = Duration::from_secs(30);
+    // Per volume (device id): when it was fetched (None while a fetch runs) and the value.
+    type Entry = (u64, Option<Instant>, Option<u64>);
+    static CACHE: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
+
+    let dev = std::fs::metadata(p).ok()?.dev();
+    let mut cache = CACHE.lock().unwrap();
+    let i = match cache.iter().position(|e| e.0 == dev) {
+        Some(i) => i,
+        None => {
+            let stale = Instant::now().checked_sub(FREE_SPACE_TTL).unwrap_or_else(Instant::now);
+            cache.push((dev, Some(stale), None));
+            cache.len() - 1
+        }
+    };
+    if cache[i].1.is_some_and(|t| t.elapsed() >= FREE_SPACE_TTL) {
+        cache[i].1 = None; // a fetch is now running
+        let path = p.to_path_buf();
+        std::thread::spawn(move || {
+            let v = important_available(&path);
+            if let Some(e) = CACHE.lock().unwrap().iter_mut().find(|e| e.0 == dev) {
+                let changed = e.2 != v;
+                *e = (dev, Some(Instant::now()), v);
+                if changed {
+                    dispatch2::DispatchQueue::main().exec_async(super::window::refresh_all_status);
+                }
+            }
+        });
+    }
+    let n = cache[i].2.or_else(|| plain_available(p))?;
+    drop(cache);
     Some(
         NSByteCountFormatter::stringFromByteCount_countStyle(
             n as i64,

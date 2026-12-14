@@ -1585,6 +1585,23 @@ impl BrowserWindowController {
     }
 
     fn sidebar_selected(&self, item: SidebarItem) {
+        // A favorite whose folder was moved or deleted: say so, rather than highlighting the
+        // row and leaving the window on the old folder as if nothing was clicked.
+        if let SidebarItem::Folder(p) = &item
+            && !p.is_dir()
+        {
+            super::util::show_error(
+                &format!("“{}” can’t be found", display_name(p)),
+                &format!(
+                    "{} was moved or deleted. Right-click it in the sidebar and choose Remove from Sidebar.",
+                    p.display()
+                ),
+            );
+            if let Some(sb) = self.ivars().sidebar.get() {
+                sb.highlight(&self.location());
+            }
+            return;
+        }
         match item {
             SidebarItem::Folder(p)
             | SidebarItem::ICloudDrive(p)
