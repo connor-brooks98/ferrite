@@ -19,6 +19,8 @@ pub const BAR_HEIGHT: f64 = 24.0;
 pub struct PathBar {
     pub view: Retained<NSView>,
     path: Retained<NSPathControl>,
+    /// The right-click menu (its delegate fills it when it opens).
+    menu: Retained<objc2_app_kit::NSMenu>,
     status: Retained<NSTextField>,
     /// The first scan's progress (hidden otherwise); its width goes to 0 while hidden.
     progress: Retained<NSProgressIndicator>,
@@ -40,6 +42,8 @@ impl PathBar {
             path.setTarget(Some(target));
             path.setAction(Some(sel!(pathClicked:)));
         }
+        let menu = objc2_app_kit::NSMenu::new(mtm);
+        path.setMenu(Some(&menu));
         let status = NSTextField::labelWithString(&ns(""), mtm);
         status.setFont(Some(&NSFont::systemFontOfSize(11.0)));
         status.setTextColor(Some(&NSColor::secondaryLabelColor()));
@@ -82,7 +86,16 @@ impl PathBar {
                 .constraintEqualToAnchor(&view.centerYAnchor()),
             view.heightAnchor().constraintEqualToConstant(BAR_HEIGHT),
         ]));
-        Self { view, path, status, progress, progress_width }
+        Self { view, path, menu, status, progress, progress_width }
+    }
+
+    pub fn menu(&self) -> &objc2_app_kit::NSMenu {
+        &self.menu
+    }
+
+    /// Whether `m` is this bar's right-click menu.
+    pub fn owns_menu(&self, m: &objc2_app_kit::NSMenu) -> bool {
+        std::ptr::eq(&*self.menu, m)
     }
 
     pub fn set_location(&self, p: &Path) {

@@ -34,6 +34,8 @@ const ROW_TYPE: &str = "com.ferrite.sidebar-row";
 type OnSelect = Box<dyn Fn(SidebarItem)>;
 /// (paths, destination folder, allowed operations, perform) → operation shown.
 type OnDrop = Box<dyn Fn(Vec<PathBuf>, PathBuf, NSDragOperation, bool) -> NSDragOperation>;
+/// (paths dropped on the Trash row, perform) → operation shown.
+type OnTrashDrop = Box<dyn Fn(Vec<PathBuf>, bool) -> NSDragOperation>;
 
 struct Row {
     key: Retained<NSString>,
@@ -51,6 +53,7 @@ pub struct SidebarIvars {
     outline: RefCell<Option<Retained<NSOutlineView>>>,
     on_select: RefCell<Option<OnSelect>>,
     on_drop: RefCell<Option<OnDrop>>,
+    on_trash_drop: RefCell<Option<OnTrashDrop>>,
     suppress_select: std::cell::Cell<bool>,
 }
 
@@ -190,6 +193,12 @@ impl SidebarController {
     }
 
     /// The folder a row stands for, if files can be dropped onto it.
+    /// The drop target is the Trash row.
+    fn is_trash_row(&self, item: Option<&AnyObject>) -> bool {
+        item.and_then(|i| self.item_for(i))
+            .is_some_and(|it| matches!(it, SidebarItem::Trash))
+    }
+
     fn drop_folder(&self, item: Option<&AnyObject>) -> Option<PathBuf> {
         self.item_for(item?)?.path().map(Path::to_path_buf)
     }
@@ -312,6 +321,15 @@ impl SidebarController {
                 None => NSDragOperation::None,
             };
         }
+        if index == -1 && self.is_trash_row(item) {
+            let paths = super::dragdrop::dragged_paths(info);
+            return self
+                .ivars()
+                .on_trash_drop
+                .borrow()
+                .as_ref()
+                .map_or(NSDragOperation::None, |cb| cb(paths, false));
+        }
         if index == -1 {
             if let Some(dest) = self.drop_folder(item) {
                 let paths = super::dragdrop::dragged_paths(info);
@@ -355,6 +373,12 @@ impl SidebarController {
             return self
                 .plan_row(&payload, section, index as usize)
                 .is_some_and(|(d, _)| self.apply(d));
+        }
+        if index == -1 && self.is_trash_row(item) {
+            let paths = super::dragdrop::dragged_paths(info);
+            return self.ivars().on_trash_drop.borrow().as_ref().is_some_and(|cb| {
+                cb(paths, true) != NSDragOperation::None
+            });
         }
         if index == -1 {
             let Some(dest) = self.drop_folder(item) else {
@@ -687,6 +711,7 @@ impl SidebarController {
             outline: RefCell::new(None),
             on_select: RefCell::new(Some(on_select)),
             on_drop: RefCell::new(Some(on_drop)),
+            on_trash_drop: RefCell::new(None),
             suppress_select: std::cell::Cell::new(false),
         };
         let this = Self::alloc(mtm).set_ivars(ivars);
@@ -1034,6 +1059,52 @@ impl SidebarController {
     /// Redraw the rows (e.g. the Trash icon after something was trashed or the Trash emptied).
     pub fn refresh(&self) {
         self.rebuild();
+    }
+
+    /// What dropping files on the Trash row does (set once by the window).
+    pub fn set_on_trash_drop(&self, cb: OnTrashDrop) {
+        *self.ivars().on_trash_drop.borrow_mut() = Some(cb);
+    }
+
+    /// Add `folder` to the end of Favorites (right-click ▸ Add to Favorites). False if it's
+    /// already there or isn't a folder.
+    pub fn add_favorite(&self, folder: &Path) -> bool {
+        if !folder.is_dir() {
+            return false;
+        }
+        let end = self.ivars().model.borrow().favorites().len();
+        let added = self.ivars().model.borrow_mut().add_favorite(folder.to_path_buf(), end);
+        if added {
+            self.save_favorites();
+            self.rebuild();
+        }
+        added
+    }
+
+    /// Remove `folder` from Favorites (right-click ▸ Remove from Favorites).
+    pub fn remove_favorite(&self, folder: &Path) {
+        let pos = self
+            .ivars()
+            .model
+            .borrow()
+            .favorites()
+            .iter()
+            .position(|i| matches!(i, SidebarItem::Folder(p) if p == folder));
+        if let Some(i) = pos {
+            self.ivars().model.borrow_mut().remove_favorite(i);
+            self.save_favorites();
+            self.rebuild();
+        }
+    }
+
+    /// Whether `folder` is already a Favorites row.
+    pub fn is_favorite(&self, folder: &Path) -> bool {
+        self.ivars()
+            .model
+            .borrow()
+            .favorites()
+            .iter()
+            .any(|i| matches!(i, SidebarItem::Folder(p) if p == folder))
     }
 
     pub fn highlight(&self, p: &Path) {

@@ -449,6 +449,15 @@ fn run(cmd: &str, mtm: MainThreadMarker) -> u64 {
             let op = w.test_drop(paths, dest, mods);
             dump(&format!("drop → {op}"), None, &delegate);
         }
+        // trashdrop <path>[|<path>…]: drop on the sidebar's Trash row (hover / drop result).
+        ("trashdrop", Some(w)) => {
+            let paths: Vec<PathBuf> = arg.split('|').map(expand).collect();
+            let r = w.test_trash_drop(paths);
+            dump(&format!("trashdrop → {r}"), None, &delegate);
+        }
+        ("scrollinfo", Some(w)) => dump(&format!("scroll {}", w.test_scroll_offset()), None, &delegate),
+        ("scrollto", Some(w)) => w.test_set_scroll_offset(arg.parse().unwrap_or(0.0)),
+        ("pathmenu", Some(w)) => dump(&format!("pathmenu: {}", w.test_path_menu().join(" | ")), None, &delegate),
         ("copysel", Some(w)) => w.test_copy_selection(),
         ("searchmac", Some(w)) => w.test_search_mac(arg),
         ("scope", Some(w)) => w.test_set_scope(arg == "folder"),

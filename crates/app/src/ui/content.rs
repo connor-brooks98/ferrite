@@ -48,6 +48,36 @@ pub trait ContentView {
     fn set_menu(&self, menu: &objc2_app_kit::NSMenu);
     /// Start inline renaming of `path`; false if this view can't (the window then asks).
     fn begin_rename(&self, path: &std::path::Path) -> bool;
+    /// How far the content is scrolled (the clip view's origin), so a folder can be reopened
+    /// at the same spot.
+    fn scroll_offset(&self) -> Option<f64> {
+        find_scroll_view(&self.view()).map(|s| s.contentView().bounds().origin.y)
+    }
+    /// Scroll back to `y` (clamped to the end of the content).
+    fn set_scroll_offset(&self, y: f64) {
+        let root = self.view();
+        root.layoutSubtreeIfNeeded();
+        let Some(scroll) = find_scroll_view(&root) else { return };
+        let clip = scroll.contentView();
+        if let Some(doc) = scroll.documentView() {
+            doc.layoutSubtreeIfNeeded();
+        }
+        let doc_h = scroll.documentView().map_or(0.0, |d| d.frame().size.height);
+        let max = (doc_h - clip.bounds().size.height).max(0.0);
+        let mut at = clip.bounds().origin;
+        at.y = y.min(max);
+        clip.scrollToPoint(at);
+        scroll.reflectScrolledClipView(&clip);
+    }
+}
+
+/// The scroll view holding the main content: `v` itself or the first one below it.
+pub fn find_scroll_view(v: &NSView) -> Option<Retained<objc2_app_kit::NSScrollView>> {
+    use objc2::Message;
+    if let Some(s) = v.downcast_ref::<objc2_app_kit::NSScrollView>() {
+        return Some(s.retain());
+    }
+    v.subviews().iter().find_map(|c| find_scroll_view(&c))
 }
 
 /// Run `work` on a background queue, then `done` with its result on the main thread.

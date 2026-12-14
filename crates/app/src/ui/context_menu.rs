@@ -34,6 +34,7 @@ pub fn fill_item_menu(
     selection: &[PathBuf],
     target: &AnyObject,
     in_trash: bool,
+    favorite: Option<bool>,
 ) {
     let n = selection.len();
     let one = selection.first().filter(|_| n == 1);
@@ -56,6 +57,16 @@ pub fn fill_item_menu(
         menu.addItem(&item(mtm, "Empty Trash…", Some(sel!(emptyTrash:))));
     } else {
         menu.addItem(&item(mtm, "Move to Trash", Some(sel!(moveToTrash:))));
+    }
+    // A single folder: Some(false) = can be added to the sidebar, Some(true) = already there.
+    match favorite {
+        Some(false) => menu.addItem(&item(mtm, "Add to Favorites", Some(sel!(addToFavorites:)))),
+        Some(true) => menu.addItem(&item(
+            mtm,
+            "Remove from Favorites",
+            Some(sel!(removeFromFavorites:)),
+        )),
+        None => {}
     }
     menu.addItem(&sep(mtm));
     menu.addItem(&item(mtm, "Get Info", Some(sel!(getInfo:))));
@@ -91,6 +102,11 @@ pub fn fill_item_menu(
     services.setSubmenu(Some(&sm));
     menu.addItem(&services);
     objc2_app_kit::NSApplication::sharedApplication(mtm).setServicesMenu(Some(&sm));
+}
+
+/// Fill `menu` for a right-click on the path bar.
+pub fn fill_path_bar_menu(mtm: MainThreadMarker, menu: &NSMenu) {
+    menu.addItem(&item(mtm, "Copy Path", Some(sel!(copyLocationPath:))));
 }
 
 /// Fill `menu` for a right-click on empty space in the Trash view.

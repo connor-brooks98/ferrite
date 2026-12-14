@@ -48,5 +48,11 @@ PLIST="$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Delete :NSAppleEventsUsageDescription" "$PLIST" 2>/dev/null || true
 /usr/libexec/PlistBuddy -c "Add :NSAppleEventsUsageDescription string 'Ferrite asks Finder to move items to the Trash when macOS won’t let it move them itself.'" "$PLIST"
 
+# Shown when macOS asks to let Ferrite read a cloud drive's files (Google Drive, OneDrive, …
+# in ~/Library/CloudStorage). Without a purpose string macOS refuses those folders outright
+# ("you don't have permission") instead of asking, even with Full Disk Access on.
+/usr/libexec/PlistBuddy -c "Delete :NSFileProviderDomainUsageDescription" "$PLIST" 2>/dev/null || true
+/usr/libexec/PlistBuddy -c "Add :NSFileProviderDomainUsageDescription string 'Ferrite shows and moves the files in your cloud drives, such as Google Drive and OneDrive.'" "$PLIST"
+
 codesign --force --deep --options runtime --timestamp=none --entitlements resources/Ferrite.entitlements -s "$IDENTITY" "$APP"
 echo "$APP"

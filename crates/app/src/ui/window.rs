@@ -97,6 +97,9 @@ pub struct WindowIvars {
     last_filter_ms: Cell<f64>,
     /// FSEvents watch on the shown folder; replaced on every navigation.
     watcher: RefCell<Option<FolderWatcher>>,
+    /// One per Trash folder: the Trash list and the sidebar's full/empty icon follow changes
+    /// made by Finder, the Dock or other apps, not only Ferrite's own.
+    trash_watchers: RefCell<Vec<FolderWatcher>>,
     /// The view currently installed in the content area.
     installed: Cell<Option<ViewMode>>,
     /// Bumped on every load; results from older loads are dropped.
@@ -105,6 +108,11 @@ pub struct WindowIvars {
     entries: RefCell<std::sync::Arc<Vec<fs_core::Entry>>>,
     /// Run once after the next listing is shown (select a new folder, start renaming, …).
     after_load: RefCell<Option<AfterLoad>>,
+    /// Where each folder was left (scroll offset, selection), so Back, Forward and Enclosing
+    /// Folder reopen it at the same spot.
+    positions: RefCell<std::collections::HashMap<PathBuf, (f64, Vec<PathBuf>)>>,
+    /// The next location change is a Back / Forward / Enclosing step: restore its position.
+    restore_position: Cell<bool>,
     /// Text in the toolbar search field. Until M2's whole-disk search, it filters this folder.
     filter: RefCell<String>,
     search_bar: OnceCell<super::search_bar::SearchBar>,
@@ -150,6 +158,11 @@ define_class!(
     unsafe impl NSMenuDelegate for BrowserWindowController {
         #[unsafe(method(menuNeedsUpdate:))]
         fn menu_needs_update(&self, menu: &objc2_app_kit::NSMenu) {
+            if self.ivars().pathbar.get().is_some_and(|b| b.owns_menu(menu)) {
+                menu.removeAllItems();
+                super::context_menu::fill_path_bar_menu(self.mtm(), menu);
+                return;
+            }
             self.fill_context_menu(menu);
         }
     }
@@ -160,6 +173,7 @@ define_class!(
             // Release on the next run-loop turn, not while AppKit is still talking to us.
             let me = self.retain();
             *self.ivars().watcher.borrow_mut() = None;
+            self.ivars().trash_watchers.borrow_mut().clear();
             if let Some(p) = self.ivars().preview.get() {
                 p.clear();
             }
@@ -189,6 +203,12 @@ define_class!(
         fn go_enclosing(&self, _s: Option<&AnyObject>) {
             let up = self.ivars().state.borrow().enclosing();
             if let Some(up) = up {
+                let from = self.location();
+                if !self.ivars().positions.borrow().contains_key(&up) {
+                    // Never been there: at least select the folder just left, as Finder does.
+                    self.select_after_load(from);
+                }
+                self.ivars().restore_position.set(true);
                 self.navigate(up);
             }
         }
@@ -335,6 +355,18 @@ define_class!(
         #[unsafe(method(copyPath:))]
         fn copy_path_action(&self, _s: Option<&AnyObject>) {
             self.copy_paths();
+        }
+        #[unsafe(method(copyLocationPath:))]
+        fn copy_location_path_action(&self, _s: Option<&AnyObject>) {
+            self.copy_location_path();
+        }
+        #[unsafe(method(addToFavorites:))]
+        fn add_to_favorites_action(&self, _s: Option<&AnyObject>) {
+            self.add_selection_to_favorites();
+        }
+        #[unsafe(method(removeFromFavorites:))]
+        fn remove_from_favorites_action(&self, _s: Option<&AnyObject>) {
+            self.remove_selection_from_favorites();
         }
         #[unsafe(method(shareSelection:))]
         fn share_action(&self, _s: Option<&AnyObject>) {
@@ -560,6 +592,7 @@ impl BrowserWindowController {
             toolbar: OnceCell::new(),
             shown_count: Cell::new(0),
             watcher: RefCell::new(None),
+            trash_watchers: RefCell::new(Vec::new()),
             first_listing_epoch: Cell::new(0.0),
             last_put_back: RefCell::new(String::new()),
             last_filter_ms: Cell::new(0.0),
@@ -569,6 +602,8 @@ impl BrowserWindowController {
             generation: std::cell::Cell::new(0),
             entries: RefCell::new(std::sync::Arc::new(Vec::new())),
             after_load: RefCell::new(None),
+            positions: RefCell::new(std::collections::HashMap::new()),
+            restore_position: Cell::new(false),
             filter: RefCell::new(String::new()),
             search_bar: OnceCell::new(),
             search: RefCell::new(None),
@@ -631,6 +666,11 @@ impl BrowserWindowController {
         );
         let sidebar_vc = NSViewController::new(mtm);
         sidebar_vc.setView(&sidebar.make_view());
+        let weak3 = Weak::from_retained(&self.retain());
+        sidebar.set_on_trash_drop(Box::new(move |paths, perform| match weak3.load() {
+            Some(me) => me.handle_trash_drop(paths, perform),
+            None => objc2_app_kit::NSDragOperation::None,
+        }));
         let _ = self.ivars().sidebar.set(sidebar);
         let sidebar_item = NSSplitViewItem::sidebarWithViewController(&sidebar_vc);
         sidebar_item.setMinimumThickness(150.0);
@@ -727,6 +767,7 @@ impl BrowserWindowController {
         let _ = self.ivars().content.set(content.clone());
         let _ = self.ivars().placeholder.set(label);
         let bar = PathBar::new(mtm, self);
+        bar.menu().setDelegate(Some(ProtocolObject::from_ref(self)));
         bar.view.setTranslatesAutoresizingMaskIntoConstraints(false);
         content.addSubview(&bar.view);
         objc2_app_kit::NSLayoutConstraint::activateConstraints(
@@ -743,6 +784,7 @@ impl BrowserWindowController {
             ]),
         );
         let _ = self.ivars().pathbar.set(bar);
+        self.watch_trash_dirs();
         // Trash bar (only while the Trash is shown), then the search bar, then the view.
         let tbar = super::search_bar::TrashBar::new(mtm, self);
         tbar.view.setTranslatesAutoresizingMaskIntoConstraints(false);
@@ -820,8 +862,10 @@ impl BrowserWindowController {
 
     pub fn navigate(&self, to: PathBuf) {
         if !to.is_dir() {
+            self.ivars().restore_position.set(false);
             return;
         }
+        self.remember_position();
         self.ivars().state.borrow_mut().navigate(to);
         self.did_change_location();
     }
@@ -1121,6 +1165,26 @@ impl BrowserWindowController {
         *self.ivars().watcher.borrow_mut() = w;
     }
 
+    /// Refresh the Trash view and the sidebar's Trash icon when any Trash folder changes.
+    fn watch_trash_dirs(&self) {
+        let Ok(dirs) = super::disk_tools::trash_dirs() else { return };
+        let watchers = dirs
+            .iter()
+            .filter_map(|d| {
+                let weak = Weak::from_retained(&self.retain());
+                FolderWatcher::watch(
+                    d,
+                    Box::new(move |_| {
+                        if let Some(me) = weak.load() {
+                            me.trash_changed();
+                        }
+                    }),
+                )
+            })
+            .collect();
+        *self.ivars().trash_watchers.borrow_mut() = watchers;
+    }
+
     /// A volume was unmounted: leave it if this window is showing something on it.
     fn volume_unmounted(&self, n: &NSNotification) {
         let path = n
@@ -1153,6 +1217,8 @@ impl BrowserWindowController {
     }
 
     fn history_step(&self, forward: bool) {
+        self.remember_position();
+        self.ivars().restore_position.set(true);
         let moved = {
             let mut st = self.ivars().state.borrow_mut();
             if forward {
@@ -1163,7 +1229,49 @@ impl BrowserWindowController {
         };
         if moved {
             self.did_change_location();
+        } else {
+            self.ivars().restore_position.set(false);
         }
+    }
+
+    /// Note where the shown folder is scrolled and what is selected, before leaving it.
+    fn remember_position(&self) {
+        if self.is_searching() || self.showing_trash() {
+            return; // what's on screen isn't the folder's own listing
+        }
+        let Some(v) = self.current_view() else { return };
+        let Some(y) = v.scroll_offset() else { return };
+        let mut m = self.ivars().positions.borrow_mut();
+        if m.len() > 500 {
+            m.clear();
+        }
+        m.insert(self.location(), (y, v.selection()));
+    }
+
+    /// Put a folder back as it was left (see `remember_position`), once its listing is shown.
+    /// Skipped when something else already asked for a selection after the load.
+    fn restore_remembered_position(&self, loc: &Path) {
+        if !self.ivars().restore_position.replace(false) {
+            return;
+        }
+        if self.ivars().after_load.borrow().is_some() {
+            return;
+        }
+        let Some((y, selection)) = self.ivars().positions.borrow().get(loc).cloned() else {
+            return;
+        };
+        let loc = loc.to_path_buf();
+        *self.ivars().after_load.borrow_mut() = Some(Box::new(move |w: &Self| {
+            if w.location() != loc {
+                return;
+            }
+            let Some(v) = w.current_view() else { return };
+            if !selection.is_empty() {
+                v.select(&selection);
+                w.selection_did_change();
+            }
+            v.set_scroll_offset(y);
+        }));
     }
 
     fn sort_by_choice(&self, tag: isize) {
@@ -1285,6 +1393,29 @@ impl BrowserWindowController {
         );
         format!("{op:?}")
     }
+    /// Drop files on the sidebar's Trash row; the operation shown.
+    pub fn test_trash_drop(&self, paths: Vec<PathBuf>) -> String {
+        let hover = self.handle_trash_drop(paths.clone(), false);
+        let op = self.handle_trash_drop(paths, true);
+        format!("{hover:?}/{op:?}")
+    }
+    /// The content view's scroll offset.
+    pub fn test_scroll_offset(&self) -> f64 {
+        self.current_view().and_then(|v| v.scroll_offset()).unwrap_or(-1.0)
+    }
+    pub fn test_set_scroll_offset(&self, y: f64) {
+        if let Some(v) = self.current_view() {
+            v.set_scroll_offset(y);
+        }
+    }
+    /// Titles of the path bar's right-click menu.
+    pub fn test_path_menu(&self) -> Vec<String> {
+        let Some(bar) = self.ivars().pathbar.get() else { return Vec::new() };
+        let menu = bar.menu();
+        menu.removeAllItems();
+        super::context_menu::fill_path_bar_menu(self.mtm(), menu);
+        menu.itemArray().iter().map(|i| i.title().to_string()).collect()
+    }
     pub fn test_tag(&self, i: isize) {
         self.toggle_tag_index(i);
     }
@@ -1304,7 +1435,7 @@ impl BrowserWindowController {
         let menu = objc2_app_kit::NSMenu::new(mtm);
         let sel = self.selection();
         if on_item && !sel.is_empty() {
-            super::context_menu::fill_item_menu(mtm, &menu, &sel, self, self.showing_trash());
+            super::context_menu::fill_item_menu(mtm, &menu, &sel, self, self.showing_trash(), self.favorite_state(&sel));
         } else if self.showing_trash() {
             super::context_menu::fill_trash_background_menu(mtm, &menu);
         } else {
@@ -1449,6 +1580,7 @@ impl BrowserWindowController {
         }
         self.sync_chrome();
         self.watch(&loc);
+        self.restore_remembered_position(&loc);
         self.reload();
     }
 
@@ -1706,6 +1838,7 @@ impl BrowserWindowController {
         mods: fs_core::Modifiers,
     ) -> objc2_app_kit::NSDragOperation {
         let dest = dest.unwrap_or_else(|| self.location());
+        let dest = cloud_drive_destination(dest);
         let Some(op) = super::dragdrop::decide(&paths, &dest, mods, allowed) else {
             return objc2_app_kit::NSDragOperation::None;
         };
@@ -1743,7 +1876,7 @@ impl BrowserWindowController {
         let on_item = self.current_view().is_some_and(|v| v.context_click());
         let sel = self.selection();
         if on_item && !sel.is_empty() {
-            super::context_menu::fill_item_menu(mtm, menu, &sel, self, self.showing_trash());
+            super::context_menu::fill_item_menu(mtm, menu, &sel, self, self.showing_trash(), self.favorite_state(&sel));
         } else if self.showing_trash() {
             super::context_menu::fill_trash_background_menu(mtm, menu);
         } else {
@@ -1757,7 +1890,7 @@ impl BrowserWindowController {
     }
 
     fn report(&self, what: &str, e: &fs_core::FsError) {
-        super::util::show_error(what, &e.to_string());
+        super::util::show_error(what, &describe_error(e));
     }
 
     /// ⌘I: one Get Info window per selected item (or for the folder itself).
@@ -1872,8 +2005,25 @@ impl BrowserWindowController {
     }
 
     fn trash_selection(&self) {
+        self.trash_paths(self.selection());
+    }
+
+    /// Dropping files on the sidebar's Trash row: move them to the Trash. Items already in a
+    /// Trash folder are refused.
+    fn handle_trash_drop(&self, paths: Vec<PathBuf>, perform: bool) -> objc2_app_kit::NSDragOperation {
+        let in_trash = |p: &Path| p.components().any(|c| c.as_os_str() == ".Trash" || c.as_os_str() == ".Trashes");
+        if paths.is_empty() || paths.iter().any(|p| in_trash(p)) {
+            return objc2_app_kit::NSDragOperation::None;
+        }
+        if perform {
+            self.trash_paths(paths);
+        }
+        objc2_app_kit::NSDragOperation::Move
+    }
+
+    fn trash_paths(&self, paths: Vec<PathBuf>) {
         let mut records = Vec::new();
-        for p in self.selection() {
+        for p in paths {
             match fs_core::trash_item(&p) {
                 Ok(in_trash) => records.push(fs_core::UndoRecord::Trashed {
                     original: p,
@@ -2046,6 +2196,46 @@ impl BrowserWindowController {
                 }
             },
         );
+    }
+
+    /// The path bar's Copy Path: the whole path of the folder shown.
+    fn copy_location_path(&self) {
+        let pb = objc2_app_kit::NSPasteboard::generalPasteboard();
+        pb.clearContents();
+        // SAFETY: NSPasteboardTypeString is a valid type.
+        pb.setString_forType(&ns(&self.location().to_string_lossy()), unsafe {
+            objc2_app_kit::NSPasteboardTypeString
+        });
+    }
+
+    /// For the context menu: None unless exactly one folder (not an app or package) is
+    /// selected; Some(already in Favorites).
+    fn favorite_state(&self, sel: &[PathBuf]) -> Option<bool> {
+        let [p] = sel else { return None };
+        if self.showing_trash() || !p.is_dir() {
+            return None;
+        }
+        let ws = objc2_app_kit::NSWorkspace::sharedWorkspace();
+        if ws.isFilePackageAtPath(&ns(&p.to_string_lossy())) {
+            return None;
+        }
+        Some(self.ivars().sidebar.get().is_some_and(|sb| sb.is_favorite(p)))
+    }
+
+    fn add_selection_to_favorites(&self) {
+        let Some(sb) = self.ivars().sidebar.get() else { return };
+        for p in self.selection() {
+            sb.add_favorite(&p);
+        }
+        sb.highlight(&self.location());
+    }
+
+    fn remove_selection_from_favorites(&self) {
+        let Some(sb) = self.ivars().sidebar.get() else { return };
+        for p in self.selection() {
+            sb.remove_favorite(&p);
+        }
+        sb.highlight(&self.location());
     }
 
     fn copy_paths(&self) {
@@ -2345,9 +2535,12 @@ impl BrowserWindowController {
             }
             Err(fs_core::FsError::PermissionDenied(_)) => {
                 label.setHidden(false);
-                label.setStringValue(&ns(
-                    "You don't have permission to see this folder's contents.",
-                ));
+                let cloud = self.location().starts_with(home().join("Library/CloudStorage"));
+                label.setStringValue(&ns(if cloud {
+                    "macOS won't let Ferrite read this cloud folder.\nMake sure its app (for example Google Drive) is running and signed in, then try again."
+                } else {
+                    "You don't have permission to see this folder's contents."
+                }));
                 Vec::new()
             }
             Err(fs_core::FsError::NotFound(_)) => {
@@ -3219,6 +3412,33 @@ pub(super) fn can_view(p: &Path) -> bool {
 }
 
 #[cfg(test)]
+mod cloud_tests {
+    use super::{cloud_drive_destination, describe_error, home};
+
+    #[test]
+    fn dropping_on_a_cloud_drive_row_lands_in_my_drive_when_it_exists() {
+        let t = tempfile::tempdir().unwrap();
+        let other = t.path().join("Documents");
+        assert_eq!(cloud_drive_destination(other.clone()), other);
+        // Not in ~/Library/CloudStorage: untouched, even with a "My Drive" inside.
+        std::fs::create_dir_all(other.join("My Drive")).unwrap();
+        assert_eq!(cloud_drive_destination(other.clone()), other);
+        // In it but without "My Drive" (OneDrive, Dropbox): untouched.
+        let root = home().join("Library/CloudStorage/NoSuchDrive-test");
+        assert_eq!(cloud_drive_destination(root.clone()), root);
+    }
+
+    #[test]
+    fn permission_errors_on_a_cloud_root_explain_the_drive_folder() {
+        let root = home().join("Library/CloudStorage/GoogleDrive-me@example.com");
+        let e = fs_core::FsError::PermissionDenied(root);
+        assert!(describe_error(&e).contains("My Drive"));
+        let e = fs_core::FsError::PermissionDenied(home().join("Documents/x"));
+        assert!(!describe_error(&e).contains("My Drive"));
+    }
+}
+
+#[cfg(test)]
 mod route_tests {
     use super::{Route, route};
     use std::path::Path;
@@ -3279,4 +3499,34 @@ mod route_tests {
         assert_eq!(route(&bin, false, true), Route::DefaultApp);
         assert_eq!(route(&kind("a.tar.gz"), false, true), Route::DefaultApp);
     }
+}
+
+
+/// A cloud drive's top-level folder in ~/Library/CloudStorage (e.g. `GoogleDrive-me@x.com`)
+/// can't hold files itself: the provider only accepts them inside its drive folder. Dropping
+/// on it lands in "My Drive" (Google Drive) when that exists.
+fn cloud_drive_destination(dest: PathBuf) -> PathBuf {
+    let is_root = dest.parent() == Some(home().join("Library/CloudStorage").as_path());
+    if is_root {
+        let my_drive = dest.join("My Drive");
+        if my_drive.is_dir() {
+            return my_drive;
+        }
+    }
+    dest
+}
+
+/// The error's text, with a hint when it came from a cloud drive's top-level folder (which
+/// macOS refuses to write to even with Full Disk Access).
+fn describe_error(e: &fs_core::FsError) -> String {
+    let text = e.to_string();
+    if let fs_core::FsError::PermissionDenied(p) = e {
+        let cloud = home().join("Library/CloudStorage");
+        if p.parent() == Some(cloud.as_path()) {
+            return format!(
+                "{text}\n\nThis is a cloud drive's top-level folder; its app only accepts files inside the drive folder (for Google Drive, “My Drive”). Open that folder and try again there."
+            );
+        }
+    }
+    text
 }
